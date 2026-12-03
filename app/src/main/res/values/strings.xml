@@ -1,0 +1,156 @@
+<resources>
+    <string name="app_name">Windrigo</string>
+
+    <!-- Brand & Header -->
+    <string name="brand_wordmark">WINDRIGO</string>
+    <string name="brand_subtitle_login">WIRELESS PC CONTINUITY &amp; REMOTE</string>
+    <string name="brand_subtitle_connected">WS 120HZ LIVE</string>
+    <string name="brand_subtitle_reconnecting">RECONNECTING...</string>
+    <string name="action_show_screen">Show Screen</string>
+    <string name="action_hide_screen">Hide Screen</string>
+    <string name="action_lock">Lock</string>
+    <string name="action_expand_screen">Expand</string>
+    <string name="action_close_fullscreen">Exit Fullscreen</string>
+
+    <!-- Connect Hub / Pairing -->
+    <string name="connect_quick_scan_qr">Scan PC QR</string>
+    <string name="connect_quick_scan_wifi">Scan Wi-Fi</string>
+    <string name="connect_scanning_wifi">Scanning Wi-Fi...</string>
+    <string name="connect_setup_guide">Setup Guide</string>
+    <string name="connect_saved_pcs_title">SAVED PCS • 1-TAP CONNECT</string>
+    <string name="connect_nearby_pcs_title">NEARBY PCS ON WI-FI</string>
+    <string name="connect_manual_title">DIRECT CONNECT &amp; PIN</string>
+    <string name="connect_auto_reconnect">Auto-reconnect on launch</string>
+    <string name="connect_remember_pin">Remember PIN for 1-tap connect</string>
+    <string name="connect_empty_nearby">No Windrigo PC detected yet. Start final_windrigo.py on your PC and tap Scan Wi-Fi.</string>
+    <string name="connect_scanning_subnet">Probing local Wi-Fi subnet for Windrigo servers...</string>
+    <string name="connect_tap_to_select">Tap to select</string>
+    <string name="connect_one_tap_connect">Connect</string>
+    <string name="connect_pc_nickname_label">PC NICKNAME (OPTIONAL)</string>
+    <string name="connect_pc_nickname_hint">My Windows PC</string>
+    <string name="login_host_label">PC IP ADDRESS OR URL</string>
+    <string name="login_host_hint">192.168.1.5</string>
+    <string name="login_pin_label">4-DIGIT ACCESS PIN (DEFAULT 1234)</string>
+    <string name="login_pin_hint">••••</string>
+    <string name="login_protocol_auto">Auto (HTTPS→HTTP)</string>
+    <string name="login_protocol_http">HTTP :5000</string>
+    <string name="login_protocol_https">HTTPS :5443</string>
+    <string name="login_unlock_button">Unlock Remote</string>
+    <string name="login_connecting">Connecting to PC...</string>
+    <string name="login_helper_note">Tip: Your PC opens a QR code automatically when running final_windrigo.py — just scan it or tap a detected PC above.</string>
+    <string name="login_error_empty_host">Select a PC or enter your PC local IP address.</string>
+    <string name="login_error_invalid_pin">Enter the 4-digit PIN shown on your PC.</string>
+
+    <!-- QR Scanner -->
+    <string name="qr_title">Scan Windrigo PC QR Code</string>
+    <string name="qr_subtitle">Point at the QR code shown on your PC welcome screen (http://127.0.0.1:5000/welcome)</string>
+    <string name="qr_permission_needed">Camera permission is needed to scan your PC QR code.</string>
+    <string name="qr_grant_permission">Allow Camera</string>
+    <string name="qr_close">Close</string>
+
+    <!-- Setup Guide Dialog -->
+    <string name="guide_title">Connect Your PC in 3 Steps</string>
+    <string name="guide_step_1">1. Run final_windrigo.py on your Windows PC. A browser window opens automatically with a QR code and 4-digit PIN (default 1234).</string>
+    <string name="guide_step_2">2. Make sure your Android phone and Windows PC are connected to the same Wi-Fi network.</string>
+    <string name="guide_step_3">3. Tap your PC under Nearby PCs, or tap Scan PC QR. Enable Remember PIN for instant 1-tap reconnect every time.</string>
+    <string name="guide_got_it">Got It</string>
+
+    <!-- Telemetry -->
+    <string name="telemetry_cpu">CPU</string>
+    <string name="telemetry_ram">RAM</string>
+    <string name="telemetry_bat">BAT</string>
+
+    <!-- Tabs -->
+    <string name="tab_remote_hub">Remote Hub</string>
+    <string name="tab_calls_alerts">Calls &amp; Alerts</string>
+    <string name="tab_ai_apps">AI &amp; Apps</string>
+
+    <!-- Trackpad & Controls -->
+    <string name="trackpad_title">120Hz WebSocket Trackpad (Tap = Click • 2-Finger = Right Click)</string>
+    <string name="trackpad_title_live">Live Screen + 120Hz WebSocket Trackpad</string>
+    <string name="trackpad_sensitivity">Sensitivity</string>
+    <string name="trackpad_auto_type">Auto-Type</string>
+    <string name="search_placeholder">Type text or search on PC...</string>
+    <string name="cd_voice_dictate">Voice dictation</string>
+    <string name="cd_backspace">Backspace</string>
+    <string name="cd_send_text">Send text</string>
+    <string name="btn_left_click">Left Click</string>
+    <string name="btn_dbl_click">Dbl Click</string>
+    <string name="btn_drag_lock">Drag Lock</string>
+    <string name="btn_dragging">Dragging...</string>
+    <string name="btn_right_click">Right Click</string>
+    <string name="slider_volume">Volume</string>
+    <string name="slider_brightness">Brightness</string>
+    <string name="btn_play">Play</string>
+    <string name="btn_mute">Mute</string>
+    <string name="btn_fullscr">Fullscr</string>
+    <string name="btn_esc">Esc</string>
+    <string name="btn_prev">← Prev</string>
+    <string name="btn_next">Next →</string>
+    <string name="btn_slide_f5">Slide F5</string>
+    <string name="btn_alt_tab">Alt+Tab</string>
+    <string name="btn_desktop">Desktop</string>
+    <string name="btn_copy">Copy</string>
+    <string name="btn_paste">Paste</string>
+    <string name="btn_alt_f4">Alt+F4</string>
+
+    <!-- Calls & Alerts -->
+    <string name="calls_card_title">Hands-Free Call Deck</string>
+    <string name="btn_demo_ring">Demo Ring</string>
+    <string name="btn_link_phone">Link Phone</string>
+    <string name="btn_answer">Answer</string>
+    <string name="btn_reject_end">Reject / End</string>
+    <string name="btn_mic_mute">Mic Mute</string>
+    <string name="btn_unmute">Unmute</string>
+    <string name="btn_speaker">Speaker</string>
+    <string name="btn_talk_phone_mic">Talk via Phone Mic</string>
+    <string name="btn_stop_mic">Stop Mic (Live)</string>
+    <string name="btn_audio_to_phone">Audio → Phone</string>
+    <string name="dial_placeholder">Dial number (+91...)...</string>
+    <string name="btn_dial">Dial</string>
+    <string name="notifications_card_title">Laptop Notifications</string>
+    <string name="btn_test_alert">Test Alert</string>
+    <string name="notifications_empty">No Windows notifications yet. Tap Test Alert to preview.</string>
+
+    <!-- AI & Apps -->
+    <string name="ai_card_title">Voice &amp; Smart Commander</string>
+    <string name="ai_placeholder">Speak or type PC command...</string>
+    <string name="ai_default_reply">Try: "Open Spotify and play my gym playlist" or "Mera system slow lag raha hai, background apps band karde"</string>
+    <string name="chip_spotify_gym">Spotify Gym</string>
+    <string name="chip_boost_ram">Boost RAM</string>
+    <string name="chip_search_google">Search Google</string>
+    <string name="chip_screenshot">Screenshot</string>
+
+    <string name="launch_card_title">Quick Launch Hub</string>
+    <string name="launch_placeholder">Enter website or search on PC...</string>
+    <string name="btn_open">Open</string>
+
+    <string name="clipboard_card_title">Live Clipboard Sync</string>
+    <string name="clipboard_placeholder">Synced live with Windows clipboard...</string>
+    <string name="btn_paste_sync">Phone → PC</string>
+    <string name="btn_sync_pc">Sync to PC</string>
+    <string name="btn_copy_phone">Copy Phone</string>
+    <string name="btn_clear">Clear</string>
+
+    <string name="power_card_title">PC Power Controls</string>
+    <string name="btn_power_off">Power Off PC</string>
+    <string name="btn_restart_pc">Restart PC</string>
+    <string name="btn_sleep_mode">Sleep Mode</string>
+    <string name="btn_lock_screen">Lock Screen</string>
+    <string name="btn_cancel_shutdown">Cancel Scheduled Shutdown</string>
+    <string name="power_confirm_shutdown_title">Power Off Windows PC?</string>
+    <string name="power_confirm_shutdown_body">Your PC will shut down in 5 seconds. You can still tap Cancel Scheduled Shutdown to abort.</string>
+    <string name="power_confirm_restart_title">Restart Windows PC?</string>
+    <string name="power_confirm_restart_body">Your PC will restart in 5 seconds.</string>
+    <string name="action_confirm">Confirm</string>
+    <string name="action_cancel">Cancel</string>
+
+    <string name="footer_default">WINDRIGO • WEBSOCKET 120HZ ZERO-LAG TRACKPAD</string>
+    <string name="cd_windrigo_logo">Windrigo Logo</string>
+    <string name="cd_live_screen">Live PC screen feed</string>
+    <string name="cd_ai_voice">Voice command</string>
+    <string name="cd_send_ai">Send command</string>
+    <string name="cd_scan_qr">Scan PC QR code</string>
+    <string name="cd_delete_profile">Remove saved PC</string>
+    <string name="cd_close">Close</string>
+</resources>
