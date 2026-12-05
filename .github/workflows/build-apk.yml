@@ -20,6 +20,9 @@ jobs:
         with:
           gradle-version: 'current'
 
+      - name: Fix debug signing
+        run: sed -i 's/signingConfig = signingConfigs.getByName("debugConfig")/\/\/ signingConfig = signingConfigs.getByName("debugConfig")/g' app/build.gradle.kts
+
       - name: Build APK
         run: gradle assembleDebug
 
