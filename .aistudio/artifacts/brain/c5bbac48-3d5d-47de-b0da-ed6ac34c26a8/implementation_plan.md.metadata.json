@@ -1,0 +1,6 @@
+{
+  "summary": "Plan to fix the Gradle build failure (exit status 1) by restoring the missing baseline Gradle configuration, version catalog, platform metadata, and Android resource configuration files while keeping the complete Windrigo app code, custom icon, and typography intact, followed by a clean build verification.",
+  "updatedAt": "2026-12-02T18:54:05.186993793Z",
+  "requestFeedback": true,
+  "userFacing": true
+}

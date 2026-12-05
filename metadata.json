@@ -1,0 +1,6 @@
+{
+  "name": "Windrigo",
+  "description": "Wireless PC remote control app with 120Hz WebSocket trackpad, live screen view, hands-free call deck, notifications mirror, bilingual AI commander, quick launch hub, and clipboard sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

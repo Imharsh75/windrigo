@@ -1,0 +1,6 @@
+{
+  "summary": "Implementation plan for Windrigo Custom Access Key authentication across both the Windows PC companion and Android app, eliminating repeated QR scanning while keeping QR/PIN as an optional fallback and preserving secure 1-tap and automatic reconnect.",
+  "updatedAt": "2026-12-05T12:57:03.480396692Z",
+  "requestFeedback": true,
+  "userFacing": true
+}
