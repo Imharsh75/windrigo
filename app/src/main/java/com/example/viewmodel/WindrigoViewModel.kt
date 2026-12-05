@@ -7,6 +7,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -15,14 +16,24 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CallInfo
 import com.example.data.ConnectionConfig
+import com.example.data.DeviceIdentity
 import com.example.data.DiscoveredPc
+import com.example.data.FileTransferItem
+import com.example.data.FileTransferManager
 import com.example.data.LanDiscoveryEngine
+import com.example.data.PcDirectoryListing
+import com.example.data.PcFileEntry
 import com.example.data.PcNotification
 import com.example.data.PhoneMicStreamer
 import com.example.data.PreferencesStore
 import com.example.data.ProtocolMode
 import com.example.data.RemoteTab
 import com.example.data.SavedPcProfile
+import com.example.data.TrackpadTransport
+import com.example.data.TransferDirection
+import com.example.data.TransferStatus
+import com.example.data.UdpSessionParams
+import com.example.data.UdpTrackpadClient
 import com.example.data.WindrigoClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,26 +41,35 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class WindrigoUiState(
     val isAuthenticated: Boolean = false,
     val activePcName: String = "Windows PC",
     val activePcEndpoint: String = "",
+    val deviceDisplayName: String = "Android Phone",
     val hostInput: String = "",
     val nicknameInput: String = "",
-    val pinInput: String = "1234",
+    val pinInput: String = "",
     val protocolMode: ProtocolMode = ProtocolMode.AUTO,
     val customPort: Int? = null,
     val rememberPin: Boolean = true,
     val autoReconnect: Boolean = true,
     val isConnecting: Boolean = false,
+    val awaitingPcApproval: Boolean = false,
+    val pendingApprovalHost: String = "",
+    val lockoutSecondsRemaining: Int = 0,
     val loginError: String? = null,
     val pairingHint: String? = null,
     val wsConnected: Boolean = false,
+    val trackpadTransport: TrackpadTransport = TrackpadTransport.Disconnected,
 
     // Discovery & Saved Profiles
     val savedProfiles: List<SavedPcProfile> = emptyList(),
@@ -80,6 +100,17 @@ data class WindrigoUiState(
     val volume: Int = 50,
     val brightness: Int = 70,
 
+    // Local Wi-Fi File Browser & Transfer (Cached per-directory for instant 0ms opens)
+    val currentPcPath: String = "",
+    val currentPcPathLabel: String = "This PC",
+    val parentPcPath: String? = null,
+    val pcFiles: List<PcFileEntry> = emptyList(),
+    val fileSearchQuery: String = "",
+    val isLoadingFiles: Boolean = false,
+    val isRefreshingFiles: Boolean = false,
+    val filesError: String? = null,
+    val transfers: List<FileTransferItem> = emptyList(),
+
     // Calls & Notifications
     val call: CallInfo = CallInfo(),
     val notifications: List<PcNotification> = emptyList(),
@@ -100,23 +131,36 @@ data class WindrigoUiState(
     val customUrlInput: String = "",
     val clipboardText: String = "",
     val pendingPowerConfirmation: String? = null,
-    val footerStatus: String = "WINDRIGO • WEBSOCKET 120HZ ZERO-LAG TRACKPAD"
+    val footerStatus: String = "WINDRIGO • AUTHENTICATED BINARY UDP TRACKPAD"
 )
 
 class WindrigoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val client = WindrigoClient()
+    private val udpClient = UdpTrackpadClient()
     private val prefs = PreferencesStore(application)
     private val discoveryEngine = LanDiscoveryEngine()
+    private val fileManager = FileTransferManager(application)
     private val micStreamer = PhoneMicStreamer()
 
     private val _uiState = MutableStateFlow(WindrigoUiState())
     val uiState: StateFlow<WindrigoUiState> = _uiState.asStateFlow()
 
+    private var deviceIdentity: DeviceIdentity? = null
     private var activeConfig: ConnectionConfig? = null
     private var activeToken: String? = null
+    private var activeDeviceToken: String? = null
+    private var activeProtocolMode: ProtocolMode = ProtocolMode.AUTO
+    private var userManuallyLocked: Boolean = false
+    private val isSilentReauthing = AtomicBoolean(false)
+
+    // In-memory directory cache keyed by normalized PC path ("" = top-level roots)
+    private val directoryCache = ConcurrentHashMap<String, PcDirectoryListing>()
 
     private var discoveryJob: Job? = null
+    private var approvalPollJob: Job? = null
+    private var lockoutTimerJob: Job? = null
+    private var browseFilesJob: Job? = null
     private var syncJob: Job? = null
     private var wsReconnectJob: Job? = null
     private var videoStreamJob: Job? = null
@@ -128,16 +172,21 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
     private var lastClipboardFromServer: String = ""
     private var isClipboardFocused: Boolean = false
     private var lastNotificationId: String = ""
+    private var inForeground: Boolean = true
 
     init {
         viewModelScope.launch {
+            val identity = prefs.getOrCreateDeviceIdentity()
+            deviceIdentity = identity
+
             val saved = prefs.settingsFlow.first()
             val topProfile = saved.savedProfiles.firstOrNull()
             _uiState.update {
                 it.copy(
+                    deviceDisplayName = identity.deviceName,
                     hostInput = saved.lastHost.ifBlank { topProfile?.host.orEmpty() },
                     nicknameInput = topProfile?.name.orEmpty(),
-                    pinInput = topProfile?.rememberedPin ?: "1234",
+                    pinInput = topProfile?.rememberedPin.orEmpty(),
                     protocolMode = saved.protocolMode,
                     sensitivity = saved.sensitivity,
                     autoType = saved.autoType,
@@ -147,15 +196,13 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
                 )
             }
 
-            // Silent 1-tap auto-reconnect on launch if enabled and PIN remembered
-            if (saved.autoReconnect && topProfile != null && !topProfile.rememberedPin.isNullOrBlank()) {
+            if (saved.autoReconnect && topProfile != null && (topProfile.isTrustedDevice || !topProfile.rememberedPin.isNullOrBlank())) {
                 connectSavedProfile(topProfile, silentFailure = true)
             } else {
                 startWifiDiscovery()
             }
         }
 
-        // Keep savedProfiles reactive to updates
         viewModelScope.launch {
             prefs.settingsFlow.collect { saved ->
                 _uiState.update {
@@ -167,14 +214,45 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
+        // Combine UDP & WebSocket health into unified live TrackpadTransport badge
         viewModelScope.launch {
-            client.wsConnected.collect { connected ->
-                _uiState.update { it.copy(wsConnected = connected) }
+            combine(
+                udpClient.udpActive,
+                udpClient.latencyMs,
+                client.wsConnected
+            ) { udpOn, rtt, wsOn ->
+                val transport = when {
+                    udpOn -> TrackpadTransport.UdpActive(rtt ?: 2)
+                    wsOn -> TrackpadTransport.WebSocketFallback
+                    else -> TrackpadTransport.Disconnected
+                }
+                wsOn to transport
+            }.collect { (wsOn, transport) ->
+                _uiState.update {
+                    it.copy(wsConnected = wsOn, trackpadTransport = transport)
+                }
             }
         }
     }
 
-    // --- Discovery, QR Pairing & Saved Profiles ---
+    // --- Lifecycle Safety (Prevents background socket leaks & video crashes) ---
+
+    fun onAppLifecycleChanged(foreground: Boolean) {
+        inForeground = foreground
+        if (!_uiState.value.isAuthenticated) return
+        if (foreground) {
+            udpClient.resumeHeartbeat()
+            if (_uiState.value.showScreen && videoStreamJob?.isActive != true) {
+                startVideoStream()
+            }
+        } else {
+            udpClient.pauseHeartbeat()
+            videoStreamJob?.cancel()
+            videoStreamJob = null
+        }
+    }
+
+    // --- Discovery, QR Pairing, First-Time PC Approval & Saved Profiles ---
 
     fun startWifiDiscovery() {
         discoveryJob?.cancel()
@@ -237,6 +315,7 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
         }
         val effectivePin = parsed.pinFromQr ?: matchingSaved?.rememberedPin ?: _uiState.value.pinInput
 
+        clearLockoutTimer()
         _uiState.update {
             it.copy(
                 showQrScanner = false,
@@ -246,12 +325,15 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
                 nicknameInput = matchingSaved?.name ?: it.nicknameInput,
                 pinInput = effectivePin,
                 loginError = null,
-                pairingHint = "QR paired: ${parsed.host} — unlocking..."
+                pairingHint = if (parsed.pinFromQr != null) {
+                    "QR paired (${parsed.host}) — requesting authorization..."
+                } else {
+                    "PC detected (${parsed.host}). Enter the 6-digit PIN shown on your PC."
+                }
             )
         }
 
-        // Auto-unlock immediately if we have a valid 4+ digit PIN
-        if (effectivePin.length >= 4) {
+        if (effectivePin.length >= 4 || matchingSaved?.isTrustedDevice == true || !matchingSaved?.deviceToken.isNullOrBlank()) {
             unlockRemote()
         }
     }
@@ -266,7 +348,7 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
             pc.httpsAvailable -> ProtocolMode.HTTPS
             else -> ProtocolMode.HTTP
         }
-        val pinToUse = existing?.rememberedPin ?: _uiState.value.pinInput.ifBlank { "1234" }
+        val pinToUse = existing?.rememberedPin ?: _uiState.value.pinInput
 
         _uiState.update {
             it.copy(
@@ -280,26 +362,25 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
             )
         }
 
-        if (existing?.rememberedPin != null) {
+        if (existing != null && (existing.isTrustedDevice || !existing.rememberedPin.isNullOrBlank())) {
             unlockRemote()
         }
     }
 
     fun connectSavedProfile(profile: SavedPcProfile, silentFailure: Boolean = false) {
-        val pin = profile.rememberedPin
         _uiState.update {
             it.copy(
                 hostInput = profile.host,
                 nicknameInput = profile.name,
                 protocolMode = if (profile.useHttps) ProtocolMode.AUTO else ProtocolMode.HTTP,
                 customPort = profile.customPort,
-                pinInput = pin ?: it.pinInput,
+                pinInput = profile.rememberedPin ?: it.pinInput,
                 loginError = null,
                 pairingHint = "Connecting to ${profile.name}..."
             )
         }
-        if (pin != null && pin.length >= 4) {
-            unlockRemote(silentFailure = silentFailure)
+        if (profile.isTrustedDevice || (profile.rememberedPin?.length ?: 0) >= 4) {
+            unlockRemote(silentFailure = silentFailure, allowTrustedWithoutPin = profile.isTrustedDevice)
         }
     }
 
@@ -318,7 +399,7 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onPinChange(value: String) {
-        val digitsOnly = value.filter { it.isDigit() }.take(8)
+        val digitsOnly = value.filter { it.isDigit() }.take(6)
         _uiState.update { it.copy(pinInput = digitsOnly, loginError = null) }
     }
 
@@ -335,7 +416,45 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefs.saveAutoReconnect(enabled) }
     }
 
-    fun unlockRemote(silentFailure: Boolean = false) {
+    fun cancelPendingApproval() {
+        approvalPollJob?.cancel()
+        approvalPollJob = null
+        _uiState.update {
+            it.copy(
+                awaitingPcApproval = false,
+                pendingApprovalHost = "",
+                isConnecting = false,
+                pairingHint = null
+            )
+        }
+    }
+
+    private fun startLockoutCountdown(seconds: Int) {
+        lockoutTimerJob?.cancel()
+        val initial = seconds.coerceAtLeast(1)
+        _uiState.update { it.copy(lockoutSecondsRemaining = initial) }
+        lockoutTimerJob = viewModelScope.launch {
+            var remaining = initial
+            while (isActive && remaining > 0) {
+                delay(1000L)
+                remaining -= 1
+                _uiState.update { state ->
+                    state.copy(
+                        lockoutSecondsRemaining = remaining,
+                        loginError = if (remaining == 0) null else state.loginError
+                    )
+                }
+            }
+        }
+    }
+
+    private fun clearLockoutTimer() {
+        lockoutTimerJob?.cancel()
+        lockoutTimerJob = null
+        _uiState.update { it.copy(lockoutSecondsRemaining = 0) }
+    }
+
+    fun unlockRemote(silentFailure: Boolean = false, allowTrustedWithoutPin: Boolean = false) {
         val state = _uiState.value
         val parsed = ConnectionConfig.parseUserInput(state.hostInput, defaultMode = state.protocolMode)
         val pin = state.pinInput.trim()
@@ -344,8 +463,13 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
             _uiState.update { it.copy(loginError = "Select a PC or enter your PC local IP address.") }
             return
         }
-        if (pin.length < 4) {
-            _uiState.update { it.copy(loginError = "Enter the 4-digit PIN shown on your PC.") }
+        val matchingProfile = state.savedProfiles.firstOrNull {
+            it.host.equals(parsed.host, ignoreCase = true)
+        }
+        val storedDeviceToken = matchingProfile?.deviceToken
+        val matchingTrusted = matchingProfile?.isTrustedDevice == true || !storedDeviceToken.isNullOrBlank()
+        if (pin.length < 4 && !allowTrustedWithoutPin && !matchingTrusted) {
+            _uiState.update { it.copy(loginError = "Enter the 6-digit pairing PIN shown on your PC.") }
             return
         }
 
@@ -353,67 +477,259 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
         val resolvedPort = parsed.customPort ?: state.customPort
         val displayName = state.nicknameInput.trim().ifBlank { "PC (${parsed.host.substringAfterLast('.')})" }
 
+        userManuallyLocked = false
         _uiState.update { it.copy(isConnecting = true, loginError = null) }
 
         viewModelScope.launch {
+            val identity = deviceIdentity ?: prefs.getOrCreateDeviceIdentity().also { deviceIdentity = it }
             val result = client.loginSmart(
                 host = parsed.host,
                 protocolMode = resolvedMode,
                 customPort = resolvedPort,
-                pin = pin
+                pin = pin,
+                identity = identity,
+                deviceToken = storedDeviceToken
             )
-            if (result.ok && result.token != null && result.resolvedConfig != null) {
-                discoveryJob?.cancel()
-                val cfg = result.resolvedConfig
-                activeConfig = cfg
-                activeToken = result.token
 
-                val profile = SavedPcProfile(
-                    id = cfg.cleanHost,
-                    name = displayName,
-                    host = cfg.cleanHost,
-                    useHttps = cfg.useHttps,
-                    customPort = cfg.customPort,
-                    rememberedPin = if (state.rememberPin) pin else null,
-                    lastConnectedAt = System.currentTimeMillis()
-                )
-                prefs.saveProfileAndConnection(
-                    profile = profile,
-                    protocolMode = resolvedMode,
-                    rememberPinDefault = state.rememberPin
-                )
-
-                vibrateClick(35L)
-                _uiState.update {
-                    it.copy(
-                        isAuthenticated = true,
-                        isConnecting = false,
-                        activePcName = displayName,
-                        activePcEndpoint = cfg.baseUrl,
-                        hostInput = cfg.cleanHost,
-                        loginError = null,
-                        pairingHint = null,
-                        footerStatus = "Connected to ${cfg.baseUrl}"
+            when {
+                result.ok && result.token != null && result.resolvedConfig != null -> {
+                    completeLogin(
+                        config = result.resolvedConfig,
+                        token = result.token,
+                        deviceToken = result.deviceToken ?: storedDeviceToken,
+                        udpParams = result.udpParams,
+                        identity = identity,
+                        displayName = displayName,
+                        resolvedMode = resolvedMode,
+                        pin = pin
                     )
                 }
-                startAuthenticatedLoops(cfg, result.token)
-            } else {
-                _uiState.update {
-                    it.copy(
-                        isConnecting = false,
-                        pairingHint = null,
-                        loginError = if (silentFailure) null else (result.error ?: "Invalid PIN or PC unreachable.")
+                result.pendingApproval && !result.requestId.isNullOrBlank() && result.resolvedConfig != null -> {
+                    clearLockoutTimer()
+                    _uiState.update {
+                        it.copy(
+                            isConnecting = false,
+                            awaitingPcApproval = true,
+                            pendingApprovalHost = result.resolvedConfig.cleanHost,
+                            loginError = null
+                        )
+                    }
+                    startApprovalPolling(
+                        config = result.resolvedConfig,
+                        requestId = result.requestId,
+                        identity = identity,
+                        displayName = displayName,
+                        resolvedMode = resolvedMode,
+                        pin = pin
                     )
                 }
-                if (silentFailure) {
-                    startWifiDiscovery()
+                result.lockedOut -> {
+                    startLockoutCountdown(result.retryAfterSec)
+                    _uiState.update {
+                        it.copy(
+                            isConnecting = false,
+                            awaitingPcApproval = false,
+                            pairingHint = null,
+                            loginError = result.error
+                                ?: "Too many wrong PIN attempts. Retry in ${result.retryAfterSec}s or reset from PC tray."
+                        )
+                    }
+                }
+                else -> {
+                    if (result.revoked) {
+                        prefs.clearDeviceTokenForHost(parsed.host)
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isConnecting = false,
+                            awaitingPcApproval = false,
+                            pairingHint = null,
+                            loginError = if (silentFailure) null else (result.error ?: "Invalid PIN or PC unreachable.")
+                        )
+                    }
+                    if (silentFailure) {
+                        startWifiDiscovery()
+                    }
                 }
             }
         }
     }
 
-    fun lockRemote() {
+    private fun startApprovalPolling(
+        config: ConnectionConfig,
+        requestId: String,
+        identity: DeviceIdentity,
+        displayName: String,
+        resolvedMode: ProtocolMode,
+        pin: String
+    ) {
+        approvalPollJob?.cancel()
+        approvalPollJob = viewModelScope.launch {
+            val deadline = System.currentTimeMillis() + 65_000L
+            while (isActive && System.currentTimeMillis() < deadline) {
+                delay(1100L)
+                val status = client.pollApprovalStatus(config, requestId, identity)
+                when {
+                    status.ok && status.token != null -> {
+                        completeLogin(
+                            config = config,
+                            token = status.token,
+                            deviceToken = status.deviceToken,
+                            udpParams = status.udpParams,
+                            identity = identity,
+                            displayName = displayName,
+                            resolvedMode = resolvedMode,
+                            pin = pin
+                        )
+                        return@launch
+                    }
+                    status.pendingApproval -> continue
+                    else -> {
+                        _uiState.update {
+                            it.copy(
+                                awaitingPcApproval = false,
+                                pendingApprovalHost = "",
+                                loginError = status.error ?: "Approval denied or expired on your PC."
+                            )
+                        }
+                        return@launch
+                    }
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    awaitingPcApproval = false,
+                    pendingApprovalHost = "",
+                    loginError = "PC approval timed out. Try pairing again."
+                )
+            }
+        }
+    }
+
+    private suspend fun completeLogin(
+        config: ConnectionConfig,
+        token: String,
+        deviceToken: String?,
+        udpParams: UdpSessionParams?,
+        identity: DeviceIdentity,
+        displayName: String,
+        resolvedMode: ProtocolMode,
+        pin: String
+    ) {
+        discoveryJob?.cancel()
+        approvalPollJob?.cancel()
+        clearLockoutTimer()
+        activeConfig = config
+        activeToken = token
+        activeDeviceToken = deviceToken ?: activeDeviceToken
+        activeProtocolMode = resolvedMode
+        userManuallyLocked = false
+
+        val profile = SavedPcProfile(
+            id = config.cleanHost,
+            name = displayName,
+            host = config.cleanHost,
+            useHttps = config.useHttps,
+            customPort = config.customPort,
+            rememberedPin = if (_uiState.value.rememberPin && pin.isNotBlank()) pin else null,
+            isTrustedDevice = true,
+            deviceToken = activeDeviceToken,
+            lastConnectedAt = System.currentTimeMillis()
+        )
+        prefs.saveProfileAndConnection(
+            profile = profile,
+            protocolMode = resolvedMode,
+            rememberPinDefault = _uiState.value.rememberPin
+        )
+
+        vibrateClick(35L)
+        _uiState.update {
+            it.copy(
+                isAuthenticated = true,
+                isConnecting = false,
+                awaitingPcApproval = false,
+                pendingApprovalHost = "",
+                activePcName = displayName,
+                activePcEndpoint = config.baseUrl,
+                hostInput = config.cleanHost,
+                loginError = null,
+                pairingHint = null,
+                footerStatus = "Connected to ${config.baseUrl}"
+            )
+        }
+        startAuthenticatedLoops(config, token, identity.deviceId, udpParams)
+        // Pre-warm lightweight O(1) top-level roots in background on Dispatchers.IO so Files tab opens in 0ms
+        fetchDirectoryAsync(path = "", silentIfCached = true)
+    }
+
+    /**
+     * Silently re-authenticates using the persisted trusted `device_token` when a short-lived
+     * PC session expires (e.g., PC restarted or idle timeout), without showing QR/PIN screens.
+     * Never auto-unlocks if the user explicitly tapped the Lock button.
+     */
+    private suspend fun attemptSilentReauth(): Boolean {
+        if (userManuallyLocked || !_uiState.value.isAuthenticated) return false
+        val cfg = activeConfig ?: return false
+        val storedToken = activeDeviceToken
+        if (storedToken.isNullOrBlank()) return false
+        if (!isSilentReauthing.compareAndSet(false, true)) return true
+
+        return try {
+            val identity = deviceIdentity ?: prefs.getOrCreateDeviceIdentity().also { deviceIdentity = it }
+            val result = client.login(
+                config = cfg,
+                pin = "",
+                identity = identity,
+                deviceToken = storedToken
+            )
+            if (result.ok && result.token != null) {
+                activeToken = result.token
+                if (!result.deviceToken.isNullOrBlank()) {
+                    activeDeviceToken = result.deviceToken
+                    val existing = _uiState.value.savedProfiles.firstOrNull {
+                        it.host.equals(cfg.cleanHost, ignoreCase = true)
+                    }
+                    val updatedProfile = (existing ?: SavedPcProfile(
+                        id = cfg.cleanHost,
+                        name = _uiState.value.activePcName,
+                        host = cfg.cleanHost,
+                        useHttps = cfg.useHttps,
+                        customPort = cfg.customPort
+                    )).copy(
+                        isTrustedDevice = true,
+                        deviceToken = result.deviceToken,
+                        lastConnectedAt = System.currentTimeMillis()
+                    )
+                    prefs.saveProfileAndConnection(
+                        profile = updatedProfile,
+                        protocolMode = activeProtocolMode,
+                        rememberPinDefault = _uiState.value.rememberPin
+                    )
+                }
+                if (result.udpParams != null) {
+                    udpClient.start(cfg.cleanHost, result.udpParams)
+                }
+                connectWebSocketLoop(cfg, result.token, identity.deviceId)
+                _uiState.update { it.copy(footerStatus = "Session silently refreshed ✓") }
+                true
+            } else {
+                if (result.revoked) {
+                    prefs.clearDeviceTokenForHost(cfg.cleanHost)
+                    activeDeviceToken = null
+                }
+                false
+            }
+        } catch (_: Exception) {
+            false
+        } finally {
+            isSilentReauthing.set(false)
+        }
+    }
+
+    fun lockRemote(manualLock: Boolean = true) {
+        userManuallyLocked = manualLock
         stopAuthenticatedLoops()
+        directoryCache.clear()
         viewModelScope.launch {
             if (_uiState.value.showScreen) {
                 client.toggleScreen(false)
@@ -428,6 +744,7 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 isAuthenticated = false,
                 wsConnected = false,
+                trackpadTransport = TrackpadTransport.Disconnected,
                 showScreen = false,
                 isFullscreenScreen = false,
                 screenFrame = null,
@@ -435,19 +752,44 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
                 isPhoneMicLive = false,
                 activeToast = null,
                 hasUnreadAlerts = false,
+                currentPcPath = "",
+                currentPcPathLabel = "This PC",
+                parentPcPath = null,
+                pcFiles = emptyList(),
+                isLoadingFiles = false,
+                isRefreshingFiles = false,
+                filesError = null,
+                transfers = emptyList(),
                 pendingPowerConfirmation = null,
-                footerStatus = "WINDRIGO • WEBSOCKET 120HZ ZERO-LAG TRACKPAD"
+                footerStatus = "WINDRIGO • AUTHENTICATED BINARY UDP TRACKPAD"
             )
         }
         startWifiDiscovery()
     }
 
-    private fun startAuthenticatedLoops(config: ConnectionConfig, token: String) {
-        connectWebSocketLoop(config, token)
+    private fun startAuthenticatedLoops(
+        config: ConnectionConfig,
+        token: String,
+        deviceId: String,
+        udpParams: UdpSessionParams?
+    ) {
+        // 1. Start ultra-low-latency Binary UDP stream if server advertised UDP parameters
+        if (udpParams != null) {
+            udpClient.start(config.cleanHost, udpParams)
+        } else {
+            udpClient.stop()
+        }
+        // 2. Keep WebSocket alive as automatic seamless fallback + instant command channel
+        connectWebSocketLoop(config, token, deviceId)
+        // 3. Start telemetry & notification sync
         startSyncPolling()
     }
 
     private fun stopAuthenticatedLoops() {
+        approvalPollJob?.cancel()
+        approvalPollJob = null
+        browseFilesJob?.cancel()
+        browseFilesJob = null
         wsReconnectJob?.cancel()
         wsReconnectJob = null
         syncJob?.cancel()
@@ -456,12 +798,14 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
         videoStreamJob = null
         stopRingFeedback()
         stopPhoneMicStreaming()
+        udpClient.stop()
+        client.cancelAllTransfers()
         client.disconnectWebSocket()
     }
 
-    private fun connectWebSocketLoop(config: ConnectionConfig, token: String) {
+    private fun connectWebSocketLoop(config: ConnectionConfig, token: String, deviceId: String) {
         wsReconnectJob?.cancel()
-        client.connectWebSocket(config, token) {
+        client.connectWebSocket(config, token, deviceId) {
             if (_uiState.value.isAuthenticated) {
                 wsReconnectJob?.cancel()
                 wsReconnectJob = viewModelScope.launch {
@@ -469,7 +813,7 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
                     val cfg = activeConfig
                     val tok = activeToken
                     if (_uiState.value.isAuthenticated && cfg != null && tok != null) {
-                        connectWebSocketLoop(cfg, tok)
+                        connectWebSocketLoop(cfg, tok, deviceId)
                     }
                 }
             }
@@ -531,8 +875,13 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
                     }
                 }.onFailure { err ->
                     if (err is SecurityException) {
-                        lockRemote()
-                        _uiState.update { it.copy(loginError = "Session expired on PC. Unlock again.") }
+                        val refreshed = attemptSilentReauth()
+                        if (!refreshed) {
+                            lockRemote(manualLock = false)
+                            _uiState.update {
+                                it.copy(loginError = "Trusted session revoked or expired on PC. Pair again.")
+                            }
+                        }
                     }
                 }
                 delay(2000L)
@@ -563,6 +912,23 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
     // --- Navigation & Live Screen ---
 
     fun selectTab(tab: RemoteTab) {
+        if (tab == RemoteTab.FILES) {
+            val path = _uiState.value.currentPcPath
+            val cached = directoryCache[path]
+            _uiState.update {
+                it.copy(
+                    selectedTab = tab,
+                    pcFiles = cached?.entries ?: it.pcFiles,
+                    currentPcPathLabel = cached?.label ?: it.currentPcPathLabel,
+                    parentPcPath = cached?.parentPath ?: it.parentPcPath,
+                    isLoadingFiles = cached == null && it.pcFiles.isEmpty(),
+                    filesError = null
+                )
+            }
+            // Refresh asynchronously on Dispatchers.IO without blocking tab render
+            fetchDirectoryAsync(path = path, silentIfCached = true)
+            return
+        }
         _uiState.update {
             it.copy(
                 selectedTab = tab,
@@ -585,7 +951,7 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             client.toggleScreen(nextShow)
         }
-        if (nextShow) {
+        if (nextShow && inForeground) {
             startVideoStream()
         } else {
             videoStreamJob?.cancel()
@@ -603,7 +969,7 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
     private fun startVideoStream() {
         videoStreamJob?.cancel()
         videoStreamJob = viewModelScope.launch(Dispatchers.IO) {
-            while (isActive && _uiState.value.isAuthenticated && _uiState.value.showScreen) {
+            while (isActive && _uiState.value.isAuthenticated && _uiState.value.showScreen && inForeground) {
                 client.streamVideoFeed { bitmap ->
                     _uiState.update { it.copy(screenFrame = bitmap) }
                 }
@@ -612,17 +978,260 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // --- 120Hz WebSocket Trackpad & Gestures ---
+    // --- Fast Cached Local Wi-Fi File Browser & Transfer (Phone ↔ PC) ---
+
+    fun onFileSearchQueryChange(query: String) {
+        _uiState.update { it.copy(fileSearchQuery = query) }
+    }
+
+    fun openPcDirectory(entry: PcFileEntry) {
+        if (!entry.isDirectory || entry.path.isBlank()) return
+        navigateToDirectory(targetPath = entry.path, fallbackLabel = entry.name)
+    }
+
+    fun navigateUpPcDirectory(): Boolean {
+        val state = _uiState.value
+        if (state.currentPcPath.isBlank()) return false
+        val parent = state.parentPcPath.orEmpty()
+        val label = if (parent.isBlank()) "This PC" else parent.substringAfterLast('\\').substringAfterLast('/').ifBlank { parent }
+        navigateToDirectory(targetPath = parent, fallbackLabel = label)
+        return true
+    }
+
+    fun navigateToPcRoots() {
+        navigateToDirectory(targetPath = "", fallbackLabel = "This PC")
+    }
+
+    private fun navigateToDirectory(targetPath: String, fallbackLabel: String) {
+        val cached = directoryCache[targetPath]
+        _uiState.update {
+            it.copy(
+                currentPcPath = targetPath,
+                currentPcPathLabel = cached?.label ?: fallbackLabel,
+                parentPcPath = cached?.parentPath ?: if (targetPath.isBlank()) null else "",
+                pcFiles = cached?.entries ?: emptyList(),
+                fileSearchQuery = "",
+                isLoadingFiles = cached == null,
+                isRefreshingFiles = cached != null,
+                filesError = null
+            )
+        }
+        fetchDirectoryAsync(path = targetPath, silentIfCached = true)
+    }
+
+    fun refreshPcFiles() {
+        fetchDirectoryAsync(path = _uiState.value.currentPcPath, silentIfCached = false)
+    }
+
+    private fun fetchDirectoryAsync(path: String, silentIfCached: Boolean) {
+        browseFilesJob?.cancel()
+        val hasCached = directoryCache.containsKey(path)
+        _uiState.update {
+            it.copy(
+                isLoadingFiles = !hasCached && !silentIfCached || (!hasCached && it.currentPcPath == path && it.pcFiles.isEmpty()),
+                isRefreshingFiles = hasCached,
+                filesError = null
+            )
+        }
+        browseFilesJob = viewModelScope.launch(Dispatchers.IO) {
+            var res = client.browsePcDirectory(path)
+            if (res.exceptionOrNull() is SecurityException) {
+                if (attemptSilentReauth()) {
+                    res = client.browsePcDirectory(path)
+                }
+            }
+            res.onSuccess { listing ->
+                directoryCache[path] = listing
+                if (_uiState.value.currentPcPath == path) {
+                    _uiState.update {
+                        it.copy(
+                            currentPcPath = listing.path,
+                            currentPcPathLabel = listing.label,
+                            parentPcPath = listing.parentPath,
+                            pcFiles = listing.entries,
+                            isLoadingFiles = false,
+                            isRefreshingFiles = false,
+                            filesError = null
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                if (_uiState.value.currentPcPath == path) {
+                    _uiState.update {
+                        it.copy(
+                            isLoadingFiles = false,
+                            isRefreshingFiles = false,
+                            filesError = if (hasCached) null else (err.message ?: "Could not load PC folder.")
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun uploadPickedUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val targetDir = _uiState.value.currentPcPath.takeIf { it.isNotBlank() }
+        val targetLabel = if (targetDir != null) _uiState.value.currentPcPathLabel else "Downloads"
+
+        uris.forEach { uri ->
+            val info = fileManager.inspectPickedUri(uri)
+            val transferId = UUID.randomUUID().toString()
+            val initialItem = FileTransferItem(
+                id = transferId,
+                fileName = info.displayName,
+                direction = TransferDirection.PHONE_TO_PC,
+                bytesTransferred = 0L,
+                totalBytes = info.sizeBytes.coerceAtLeast(0L),
+                status = TransferStatus.IN_PROGRESS,
+                message = "Uploading to PC $targetLabel..."
+            )
+            _uiState.update { it.copy(transfers = listOf(initialItem) + it.transfers.take(19)) }
+
+            viewModelScope.launch(Dispatchers.IO) {
+                val res = client.uploadFileStream(
+                    transferId = transferId,
+                    fileName = info.displayName,
+                    totalBytes = info.sizeBytes,
+                    targetDir = targetDir,
+                    openStream = { fileManager.openInputStream(uri) },
+                    onProgress = { sent, speed ->
+                        updateTransfer(transferId) { item ->
+                            item.copy(
+                                bytesTransferred = sent,
+                                totalBytes = if (item.totalBytes <= 0L) sent else item.totalBytes,
+                                speedBytesPerSec = speed
+                            )
+                        }
+                    }
+                )
+                res.onSuccess { (savedName, savedDir) ->
+                    updateTransfer(transferId) { item ->
+                        item.copy(
+                            bytesTransferred = item.totalBytes.coerceAtLeast(item.bytesTransferred),
+                            status = TransferStatus.COMPLETED,
+                            message = "Saved in PC $savedDir as $savedName"
+                        )
+                    }
+                    _uiState.update { it.copy(footerStatus = "Uploaded $savedName to PC $savedDir ✓") }
+                    if (targetDir != null) {
+                        directoryCache.remove(targetDir)
+                        if (_uiState.value.currentPcPath == targetDir) {
+                            fetchDirectoryAsync(targetDir, silentIfCached = true)
+                        }
+                    }
+                }.onFailure { err ->
+                    val cancelled = err.message?.contains("cancel", ignoreCase = true) == true
+                    updateTransfer(transferId) { item ->
+                        item.copy(
+                            status = if (cancelled) TransferStatus.CANCELLED else TransferStatus.FAILED,
+                            message = if (cancelled) "Cancelled" else (err.message ?: "Upload failed")
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun downloadPcFile(entry: PcFileEntry) {
+        if (entry.isDirectory) {
+            openPcDirectory(entry)
+            return
+        }
+        val transferId = UUID.randomUUID().toString()
+        val initialItem = FileTransferItem(
+            id = transferId,
+            fileName = entry.name,
+            direction = TransferDirection.PC_TO_PHONE,
+            bytesTransferred = 0L,
+            totalBytes = entry.sizeBytes,
+            status = TransferStatus.IN_PROGRESS,
+            message = "Downloading to Phone Downloads..."
+        )
+        _uiState.update { it.copy(transfers = listOf(initialItem) + it.transfers.take(19)) }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val target = fileManager.createDownloadTarget(entry.name)
+            if (target == null) {
+                updateTransfer(transferId) {
+                    it.copy(status = TransferStatus.FAILED, message = "Could not open Phone Downloads folder.")
+                }
+                return@launch
+            }
+            val safeTarget = target
+            val res = client.downloadFileStream(
+                transferId = transferId,
+                fileName = entry.name,
+                filePath = entry.path,
+                expectedBytes = entry.sizeBytes,
+                outputStreamProvider = { safeTarget.outputStream },
+                onProgress = { received, total, speed ->
+                    updateTransfer(transferId) { item ->
+                        item.copy(
+                            bytesTransferred = received,
+                            totalBytes = total.coerceAtLeast(received),
+                            speedBytesPerSec = speed
+                        )
+                    }
+                }
+            )
+            res.onSuccess {
+                safeTarget.finish(success = true)
+                updateTransfer(transferId) { item ->
+                    item.copy(
+                        bytesTransferred = item.totalBytes.coerceAtLeast(item.bytesTransferred),
+                        status = TransferStatus.COMPLETED,
+                        message = "Saved to ${safeTarget.locationLabel}"
+                    )
+                }
+                _uiState.update { it.copy(footerStatus = "Saved ${entry.name} to Phone Downloads ✓") }
+            }.onFailure { err ->
+                safeTarget.finish(success = false)
+                val cancelled = err.message?.contains("cancel", ignoreCase = true) == true
+                updateTransfer(transferId) { item ->
+                    item.copy(
+                        status = if (cancelled) TransferStatus.CANCELLED else TransferStatus.FAILED,
+                        message = if (cancelled) "Cancelled" else (err.message ?: "Download failed")
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelTransfer(transferId: String) {
+        client.cancelTransfer(transferId)
+        updateTransfer(transferId) {
+            it.copy(status = TransferStatus.CANCELLED, message = "Cancelled")
+        }
+    }
+
+    fun clearFinishedTransfers() {
+        _uiState.update { state ->
+            state.copy(transfers = state.transfers.filter { it.status == TransferStatus.IN_PROGRESS })
+        }
+    }
+
+    private fun updateTransfer(id: String, transform: (FileTransferItem) -> FileTransferItem) {
+        _uiState.update { state ->
+            state.copy(
+                transfers = state.transfers.map { if (it.id == id) transform(it) else it }
+            )
+        }
+    }
+
+    // --- Zero-Lag Binary UDP Trackpad & Seamless WebSocket Fallback ---
 
     fun sendMoveDelta(dx: Float, dy: Float) {
         if (dx == 0f && dy == 0f) return
-        if (!client.sendWsMove(dx, dy)) {
-            viewModelScope.launch { client.moveHttp(dx, dy) }
-        }
+        // 1. Primary: O(1) non-blocking binary UDP enqueue
+        if (udpClient.enqueueMove(dx, dy)) return
+        // 2. Fallback: WebSocket (never spawn an HTTP POST flood per pixel!)
+        client.sendWsMove(dx, dy)
     }
 
     fun sendScrollDelta(amount: Int) {
         if (amount == 0) return
+        if (udpClient.sendScroll(amount)) return
         if (!client.sendWsScroll(amount)) {
             viewModelScope.launch { client.scrollHttp(amount) }
         }
@@ -634,7 +1243,10 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
             else (state.screenZoom - 0.15f).coerceAtLeast(1.0f)
             state.copy(screenZoom = next)
         }
-        sendCommand(if (zoomIn) "zoom_in" else "zoom_out")
+        val cmd = if (zoomIn) "zoom_in" else "zoom_out"
+        if (!udpClient.sendCommand(cmd)) {
+            sendCommand(cmd)
+        }
     }
 
     fun sendTrackpadClick(cmd: String) {
@@ -642,6 +1254,7 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
         if (_uiState.value.isDragging && cmd == "left_click") {
             _uiState.update { it.copy(isDragging = false, footerStatus = "Drag Lock released") }
         }
+        if (udpClient.sendCommand(cmd)) return
         if (!client.sendWsCommand(cmd)) {
             sendCommand(cmd)
         }
@@ -667,7 +1280,7 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
                 footerStatus = if (next) "Drag Lock active — slide trackpad to drag" else "Drag Lock released"
             )
         }
-        if (!client.sendWsCommand("drag_toggle")) {
+        if (!udpClient.sendCommand("drag_toggle") && !client.sendWsCommand("drag_toggle")) {
             sendCommand("drag_toggle")
         }
     }
@@ -678,7 +1291,7 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
         if (cmd == "left_click" && _uiState.value.isDragging) {
             _uiState.update { it.copy(isDragging = false) }
         }
-        if (client.sendWsCommand(cmd)) {
+        if (udpClient.sendCommand(cmd) || client.sendWsCommand(cmd)) {
             _uiState.update { it.copy(footerStatus = "Action: ${cmd.replace('_', ' ')}") }
             return
         }
@@ -1075,6 +1688,8 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
     override fun onCleared() {
         super.onCleared()
         discoveryJob?.cancel()
+        lockoutTimerJob?.cancel()
         stopAuthenticatedLoops()
+        udpClient.shutdown()
     }
 }

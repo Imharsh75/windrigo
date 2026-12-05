@@ -3,8 +3,9 @@
 
     <!-- Brand & Header -->
     <string name="brand_wordmark">WINDRIGO</string>
-    <string name="brand_subtitle_login">WIRELESS PC CONTINUITY &amp; REMOTE</string>
-    <string name="brand_subtitle_connected">WS 120HZ LIVE</string>
+    <string name="brand_subtitle_login">ENCRYPTED WI-FI PC CONTINUITY</string>
+    <string name="brand_subtitle_udp_live">UDP LIVE • %1$dms</string>
+    <string name="brand_subtitle_ws_fallback">WS FALLBACK</string>
     <string name="brand_subtitle_reconnecting">RECONNECTING...</string>
     <string name="action_show_screen">Show Screen</string>
     <string name="action_hide_screen">Hide Screen</string>
@@ -17,42 +18,47 @@
     <string name="connect_quick_scan_wifi">Scan Wi-Fi</string>
     <string name="connect_scanning_wifi">Scanning Wi-Fi...</string>
     <string name="connect_setup_guide">Setup Guide</string>
-    <string name="connect_saved_pcs_title">SAVED PCS • 1-TAP CONNECT</string>
+    <string name="connect_saved_pcs_title">TRUSTED PCS • 1-TAP CONNECT</string>
     <string name="connect_nearby_pcs_title">NEARBY PCS ON WI-FI</string>
-    <string name="connect_manual_title">DIRECT CONNECT &amp; PIN</string>
+    <string name="connect_manual_title">SECURE PAIRING &amp; 6-DIGIT PIN</string>
     <string name="connect_auto_reconnect">Auto-reconnect on launch</string>
-    <string name="connect_remember_pin">Remember PIN for 1-tap connect</string>
-    <string name="connect_empty_nearby">No Windrigo PC detected yet. Start final_windrigo.py on your PC and tap Scan Wi-Fi.</string>
-    <string name="connect_scanning_subnet">Probing local Wi-Fi subnet for Windrigo servers...</string>
+    <string name="connect_remember_pin">Save trusted pairing for 1-tap connect</string>
+    <string name="connect_empty_nearby">No Windrigo PC detected yet. Launch WindrigoPC.exe on your PC and tap Scan Wi-Fi.</string>
     <string name="connect_tap_to_select">Tap to select</string>
     <string name="connect_one_tap_connect">Connect</string>
     <string name="connect_pc_nickname_label">PC NICKNAME (OPTIONAL)</string>
     <string name="connect_pc_nickname_hint">My Windows PC</string>
     <string name="login_host_label">PC IP ADDRESS OR URL</string>
     <string name="login_host_hint">192.168.1.5</string>
-    <string name="login_pin_label">4-DIGIT ACCESS PIN (DEFAULT 1234)</string>
-    <string name="login_pin_hint">••••</string>
-    <string name="login_protocol_auto">Auto (HTTPS→HTTP)</string>
+    <string name="login_pin_label">6-DIGIT PAIRING PIN</string>
+    <string name="login_pin_hint">••••••</string>
+    <string name="login_protocol_auto">Auto (HTTPS)</string>
     <string name="login_protocol_http">HTTP :5000</string>
     <string name="login_protocol_https">HTTPS :5443</string>
-    <string name="login_unlock_button">Unlock Remote</string>
-    <string name="login_connecting">Connecting to PC...</string>
-    <string name="login_helper_note">Tip: Your PC opens a QR code automatically when running final_windrigo.py — just scan it or tap a detected PC above.</string>
-    <string name="login_error_empty_host">Select a PC or enter your PC local IP address.</string>
-    <string name="login_error_invalid_pin">Enter the 4-digit PIN shown on your PC.</string>
+    <string name="login_unlock_button">Pair &amp; Unlock PC</string>
+    <string name="login_locked_button">Locked (%1$ds)</string>
+    <string name="login_lockout_banner">PIN locked for %1$ds — wait or click \"Reset Lockout &amp; Generate New PIN\" in your PC system tray.</string>
+    <string name="login_connecting">Authenticating...</string>
+    <string name="login_helper_note">Zero-trust local Wi-Fi security: enter the fresh 6-digit PIN from your Windrigo PC tray window (or scan its QR code) and approve this phone on your PC.</string>
+
+    <!-- First-Time PC Approval Overlay -->
+    <string name="approval_title">Approve on Your PC</string>
+    <string name="approval_subtitle">Click \"Allow &amp; Trust\" in the Windrigo popup on %1$s to authorize this phone.</string>
+    <string name="approval_device_badge">Device: %1$s</string>
+    <string name="approval_cancel">Cancel Request</string>
 
     <!-- QR Scanner -->
     <string name="qr_title">Scan Windrigo PC QR Code</string>
-    <string name="qr_subtitle">Point at the QR code shown on your PC welcome screen (http://127.0.0.1:5000/welcome)</string>
+    <string name="qr_subtitle">Point at the QR code in WindrigoPC.exe (system tray → Show Pairing QR)</string>
     <string name="qr_permission_needed">Camera permission is needed to scan your PC QR code.</string>
     <string name="qr_grant_permission">Allow Camera</string>
     <string name="qr_close">Close</string>
 
     <!-- Setup Guide Dialog -->
-    <string name="guide_title">Connect Your PC in 3 Steps</string>
-    <string name="guide_step_1">1. Run final_windrigo.py on your Windows PC. A browser window opens automatically with a QR code and 4-digit PIN (default 1234).</string>
-    <string name="guide_step_2">2. Make sure your Android phone and Windows PC are connected to the same Wi-Fi network.</string>
-    <string name="guide_step_3">3. Tap your PC under Nearby PCs, or tap Scan PC QR. Enable Remember PIN for instant 1-tap reconnect every time.</string>
+    <string name="guide_title">Zero-Setup PC Companion</string>
+    <string name="guide_step_1">1. Double-click WindrigoPC.exe on your Windows PC. It starts quietly in the system tray, auto-configures Windows Firewall ports, and shows a fresh 6-digit PIN and QR code.</string>
+    <string name="guide_step_2">2. Connect your phone and PC to the same Wi-Fi, then scan the QR code or tap your PC under Nearby PCs.</string>
+    <string name="guide_step_3">3. First time only: click \"Allow &amp; Trust\" on your PC confirmation popup. Future connections unlock in 1 tap with zero-lag binary UDP.</string>
     <string name="guide_got_it">Got It</string>
 
     <!-- Telemetry -->
@@ -61,13 +67,33 @@
     <string name="telemetry_bat">BAT</string>
 
     <!-- Tabs -->
-    <string name="tab_remote_hub">Remote Hub</string>
-    <string name="tab_calls_alerts">Calls &amp; Alerts</string>
+    <string name="tab_remote_hub">Remote</string>
+    <string name="tab_files">Files</string>
+    <string name="tab_calls_alerts">Calls</string>
     <string name="tab_ai_apps">AI &amp; Apps</string>
 
+    <!-- Files Tab -->
+    <string name="files_send_title">Send Files to PC %1$s</string>
+    <string name="files_send_subtitle">Direct local Wi-Fi transfer • Saves into your currently open PC folder</string>
+    <string name="files_btn_pick_docs">Send Any File</string>
+    <string name="files_btn_pick_media">Photos &amp; Videos</string>
+    <string name="files_transfers_title">Active &amp; Recent Transfers</string>
+    <string name="files_clear_done">Clear Done</string>
+    <string name="files_pc_downloads_title">PC Files &amp; Drives</string>
+    <string name="files_home_roots">This PC</string>
+    <string name="files_up_folder">Up</string>
+    <string name="files_search_hint">Filter folders &amp; files...</string>
+    <string name="files_refresh">Refresh</string>
+    <string name="files_download_btn">Save</string>
+    <string name="files_loading">Loading PC folder...</string>
+    <string name="files_empty_pc">This folder is empty. Send files from your phone or tap Refresh.</string>
+    <string name="cd_cancel_transfer">Cancel transfer</string>
+    <string name="cd_folder_up">Go up one folder</string>
+    <string name="cd_folder_home">Back to This PC</string>
+
     <!-- Trackpad & Controls -->
-    <string name="trackpad_title">120Hz WebSocket Trackpad (Tap = Click • 2-Finger = Right Click)</string>
-    <string name="trackpad_title_live">Live Screen + 120Hz WebSocket Trackpad</string>
+    <string name="trackpad_title">Binary UDP Trackpad (Tap = Click • 2-Finger = Right Click)</string>
+    <string name="trackpad_title_live">Live Screen + Binary UDP Trackpad</string>
     <string name="trackpad_sensitivity">Sensitivity</string>
     <string name="trackpad_auto_type">Auto-Type</string>
     <string name="search_placeholder">Type text or search on PC...</string>
@@ -145,7 +171,7 @@
     <string name="action_confirm">Confirm</string>
     <string name="action_cancel">Cancel</string>
 
-    <string name="footer_default">WINDRIGO • WEBSOCKET 120HZ ZERO-LAG TRACKPAD</string>
+    <string name="footer_default">WINDRIGO • AUTHENTICATED BINARY UDP TRACKPAD</string>
     <string name="cd_windrigo_logo">Windrigo Logo</string>
     <string name="cd_live_screen">Live PC screen feed</string>
     <string name="cd_ai_voice">Voice command</string>

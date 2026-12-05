@@ -61,7 +61,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * 120Hz WebSocket Multi-Touch Trackpad Surface with integrated Live Screen overlay:
+ * Zero-recomposition Binary UDP Multi-Touch Trackpad Surface with integrated Live Screen overlay:
+ * - Touch glow state is read exclusively inside the draw phase (0 composition/layout overhead at 120-240Hz!)
  * - 1-finger move: low-pass smoothed velocity-accelerated sub-pixel float delta streaming
  * - 1-finger quick tap: left click (rapid 2nd tap = double click)
  * - 2-finger vertical drag: smooth PC scroll wheel
@@ -91,12 +92,14 @@ fun TrackpadSurface(
     val currentOnClickAction by rememberUpdatedState(onClickAction)
     val currentOnTapAutoType by rememberUpdatedState(onTapAutoType)
 
-    var activePointerPos by remember { mutableStateOf<Offset?>(null) }
+    // Draw-phase-only touch position state: NEVER read during composition so 120Hz glide stays 0-jank
+    val activePointerPosState = remember { mutableStateOf<Offset?>(null) }
+    var isTouching by remember { mutableStateOf(false) }
     var tapFlash by remember { mutableStateOf(false) }
 
     LaunchedEffect(tapFlash) {
         if (tapFlash) {
-            delay(130L)
+            delay(120L)
             tapFlash = false
         }
     }
@@ -104,10 +107,10 @@ fun TrackpadSurface(
     val borderColor by animateColorAsState(
         targetValue = when {
             tapFlash || isDragging -> ChampagneGold.copy(alpha = 0.8f)
-            activePointerPos != null -> ChampagneGold.copy(alpha = 0.38f)
+            isTouching -> ChampagneGold.copy(alpha = 0.38f)
             else -> SubtleBorder
         },
-        animationSpec = tween(130),
+        animationSpec = tween(120),
         label = "trackpadBorder"
     )
 
@@ -143,7 +146,8 @@ fun TrackpadSurface(
                     var smoothVx = 0f
                     var smoothVy = 0f
 
-                    activePointerPos = firstDown.position
+                    isTouching = true
+                    activePointerPosState.value = firstDown.position
 
                     while (true) {
                         val event = awaitPointerEvent()
@@ -155,9 +159,10 @@ fun TrackpadSurface(
                         }
 
                         if (count == 0) {
-                            activePointerPos = null
+                            isTouching = false
+                            activePointerPosState.value = null
                             val elapsed = System.currentTimeMillis() - downTime
-                            if (maxPointerCount == 1 && elapsed < 260L && totalTravel < 18f) {
+                            if (maxPointerCount == 1 && elapsed < 250L && totalTravel < 18f) {
                                 tapFlash = true
                                 val now = System.currentTimeMillis()
                                 if (now - lastSingleTapTime < 280L) {
@@ -178,24 +183,24 @@ fun TrackpadSurface(
                         if (count == 1 && maxPointerCount == 1) {
                             val change = activeChanges[0]
                             val pos = change.position
-                            activePointerPos = pos
+                            activePointerPosState.value = pos
                             val rawDx = pos.x - lastSinglePos.x
                             val rawDy = pos.y - lastSinglePos.y
                             lastSinglePos = pos
 
-                            if (abs(rawDx) > 0.18f || abs(rawDy) > 0.18f) {
+                            if (abs(rawDx) > 0.12f || abs(rawDy) > 0.12f) {
                                 change.consume()
                                 totalTravel += hypot(rawDx, rawDy)
-                                // Low-pass smoothing + velocity acceleration matching final_windrigo.py
-                                smoothVx = smoothVx * 0.22f + rawDx * 0.78f
-                                smoothVy = smoothVy * 0.22f + rawDy * 0.78f
+                                // Ultra-snappy response curve with minimal latency smoothing
+                                smoothVx = smoothVx * 0.14f + rawDx * 0.86f
+                                smoothVy = smoothVy * 0.14f + rawDy * 0.86f
                                 val vel = hypot(smoothVx, smoothVy)
-                                val accel = 1.0f + min(0.95f, vel * 0.045f)
-                                val sens = currentSensitivity * accel * 0.68f
+                                val accel = 1.0f + min(1.05f, vel * 0.048f)
+                                val sens = currentSensitivity * accel * 0.72f
 
                                 val dx = smoothVx * sens
                                 val dy = smoothVy * sens
-                                if (abs(dx) >= 0.08f || abs(dy) >= 0.08f) {
+                                if (abs(dx) >= 0.05f || abs(dy) >= 0.05f) {
                                     currentOnMove(dx, dy)
                                 }
                             }
@@ -206,7 +211,7 @@ fun TrackpadSurface(
 
                             val midX = (p1.x + p2.x) / 2f
                             val midY = (p1.y + p2.y) / 2f
-                            activePointerPos = Offset(midX, midY)
+                            activePointerPosState.value = Offset(midX, midY)
 
                             val dist = hypot(p2.x - p1.x, p2.y - p1.y)
                             val prevDist = lastPinchDist
@@ -220,7 +225,7 @@ fun TrackpadSurface(
                                 if (abs(distDiff) > 40f) {
                                     currentOnPinchZoom(distDiff > 0f)
                                     lastPinchDist = dist
-                                } else if (abs(dy) > 3.5f) {
+                                } else if (abs(dy) > 3.2f) {
                                     val scrollAmount = (-dy * 2.8f).roundToInt()
                                     if (scrollAmount != 0) {
                                         currentOnScroll(scrollAmount)
@@ -242,7 +247,7 @@ fun TrackpadSurface(
                 }
             }
     ) {
-        // Dot-grid texture & precision gold corner reticles
+        // Static dot-grid texture & precision gold corner reticles
         Canvas(modifier = Modifier.fillMaxSize()) {
             val spacing = 22.dp.toPx()
             val dotRadius = 1.15.dp.toPx()
@@ -274,7 +279,6 @@ fun TrackpadSurface(
             drawLine(reticleColor, Offset(size.width - m, size.height - m), Offset(size.width - m, size.height - m - len), sw)
         }
 
-        // Subtle gesture legend when screen feed is off
         if (!showScreen) {
             Text(
                 text = "2-Finger: Scroll / Pinch",
@@ -302,7 +306,6 @@ fun TrackpadSurface(
             )
         }
 
-        // Live PC screen feed overlay
         if (showScreen) {
             if (screenFrame != null) {
                 Image(
@@ -354,27 +357,26 @@ fun TrackpadSurface(
             }
         }
 
-        // Radial Champagne Gold glow under touch point
-        activePointerPos?.let { pos ->
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            ChampagneGold.copy(alpha = 0.34f),
-                            Color.Transparent
-                        ),
-                        center = pos,
-                        radius = 44.dp.toPx()
+        // Draw-phase-only radial Champagne Gold touch glow (zero composition jank!)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val pos = activePointerPosState.value ?: return@Canvas
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        ChampagneGold.copy(alpha = 0.34f),
+                        Color.Transparent
                     ),
                     center = pos,
                     radius = 44.dp.toPx()
-                )
-                drawCircle(
-                    color = ChampagneGold.copy(alpha = 0.85f),
-                    radius = 4.dp.toPx(),
-                    center = pos
-                )
-            }
+                ),
+                center = pos,
+                radius = 44.dp.toPx()
+            )
+            drawCircle(
+                color = ChampagneGold.copy(alpha = 0.85f),
+                radius = 4.dp.toPx(),
+                center = pos
+            )
         }
 
         if (isDragging) {

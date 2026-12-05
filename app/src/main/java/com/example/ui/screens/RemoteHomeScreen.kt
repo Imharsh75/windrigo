@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Monitor
@@ -60,7 +61,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.PcFileEntry
 import com.example.data.RemoteTab
+import com.example.data.TrackpadTransport
+import com.example.data.TransferStatus
 import com.example.ui.components.BatteryMiniShell
 import com.example.ui.components.MetallicButton
 import com.example.ui.components.MetallicButtonStyle
@@ -121,13 +125,23 @@ fun RemoteHomeScreen(
     onClearClipboard: () -> Unit,
     onRequestPowerAction: (String) -> Unit,
     onConfirmPowerAction: () -> Unit,
-    onDismissPowerConfirmation: () -> Unit
+    onDismissPowerConfirmation: () -> Unit,
+    onPickFilesClick: () -> Unit,
+    onPickMediaClick: () -> Unit,
+    onFileSearchQueryChange: (String) -> Unit,
+    onRefreshPcFiles: () -> Unit,
+    onOpenPcDirectory: (PcFileEntry) -> Unit,
+    onNavigateUpPcDirectory: () -> Boolean,
+    onNavigateToPcRoots: () -> Unit,
+    onDownloadPcFile: (PcFileEntry) -> Unit,
+    onCancelTransfer: (String) -> Unit,
+    onClearFinishedTransfers: () -> Unit
 ) {
     BackHandler(enabled = state.isFullscreenScreen || state.selectedTab != RemoteTab.REMOTE_HUB) {
-        if (state.isFullscreenScreen) {
-            onSetFullscreenScreen(false)
-        } else {
-            onSelectTab(RemoteTab.REMOTE_HUB)
+        when {
+            state.isFullscreenScreen -> onSetFullscreenScreen(false)
+            state.selectedTab == RemoteTab.FILES && state.currentPcPath.isNotBlank() -> onNavigateUpPcDirectory()
+            else -> onSelectTab(RemoteTab.REMOTE_HUB)
         }
     }
 
@@ -141,12 +155,14 @@ fun RemoteHomeScreen(
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavigationRail = maxWidth >= 700.dp
+            val hasActiveTransfers = state.transfers.any { it.status == TransferStatus.IN_PROGRESS }
 
             Row(modifier = Modifier.fillMaxSize()) {
                 if (useNavigationRail) {
                     AdaptiveNavigationRail(
                         selectedTab = state.selectedTab,
                         hasUnreadAlerts = state.hasUnreadAlerts,
+                        hasActiveTransfers = hasActiveTransfers,
                         onSelectTab = onSelectTab
                     )
                 }
@@ -167,7 +183,7 @@ fun RemoteHomeScreen(
 
                         TopBrandHeader(
                             pcName = state.activePcName,
-                            wsConnected = state.wsConnected,
+                            transport = state.trackpadTransport,
                             showScreen = state.showScreen,
                             onToggleScreen = onToggleScreen,
                             onLockClick = onLockClick
@@ -187,6 +203,7 @@ fun RemoteHomeScreen(
                             TabSelectorBar(
                                 selectedTab = state.selectedTab,
                                 hasUnreadAlerts = state.hasUnreadAlerts,
+                                hasActiveTransfers = hasActiveTransfers,
                                 onSelectTab = onSelectTab
                             )
                         }
@@ -217,6 +234,20 @@ fun RemoteHomeScreen(
                                     onCommand = onCommand,
                                     onVolumeChange = onVolumeChange,
                                     onBrightnessChange = onBrightnessChange
+                                )
+
+                                RemoteTab.FILES -> FilesTab(
+                                    state = state,
+                                    onPickFilesClick = onPickFilesClick,
+                                    onPickMediaClick = onPickMediaClick,
+                                    onSearchQueryChange = onFileSearchQueryChange,
+                                    onRefreshPcFiles = onRefreshPcFiles,
+                                    onOpenPcDirectory = onOpenPcDirectory,
+                                    onNavigateUpPcDirectory = { onNavigateUpPcDirectory() },
+                                    onNavigateToPcRoots = onNavigateToPcRoots,
+                                    onDownloadPcFile = onDownloadPcFile,
+                                    onCancelTransfer = onCancelTransfer,
+                                    onClearFinishedTransfers = onClearFinishedTransfers
                                 )
 
                                 RemoteTab.CALLS_ALERTS -> CallsAlertsTab(
@@ -424,8 +455,16 @@ private fun FullscreenScreenOverlay(
 private fun AdaptiveNavigationRail(
     selectedTab: RemoteTab,
     hasUnreadAlerts: Boolean,
+    hasActiveTransfers: Boolean,
     onSelectTab: (RemoteTab) -> Unit
 ) {
+    val railColors = NavigationRailItemDefaults.colors(
+        selectedIconColor = ChampagneGold,
+        selectedTextColor = ChampagneGold,
+        indicatorColor = ChampagneGoldTint,
+        unselectedIconColor = TextMuted,
+        unselectedTextColor = TextMuted
+    )
     NavigationRail(
         containerColor = ObsidianDeep,
         contentColor = ChampagneGold,
@@ -439,13 +478,24 @@ private fun AdaptiveNavigationRail(
             onClick = { onSelectTab(RemoteTab.REMOTE_HUB) },
             icon = { Icon(Icons.Rounded.TouchApp, contentDescription = stringResource(R.string.tab_remote_hub)) },
             label = { Text(stringResource(R.string.tab_remote_hub), fontSize = 10.sp) },
-            colors = NavigationRailItemDefaults.colors(
-                selectedIconColor = ChampagneGold,
-                selectedTextColor = ChampagneGold,
-                indicatorColor = ChampagneGoldTint,
-                unselectedIconColor = TextMuted,
-                unselectedTextColor = TextMuted
-            )
+            colors = railColors
+        )
+        NavigationRailItem(
+            selected = selectedTab == RemoteTab.FILES,
+            onClick = { onSelectTab(RemoteTab.FILES) },
+            icon = {
+                BadgedBox(
+                    badge = {
+                        if (hasActiveTransfers) {
+                            Badge(containerColor = StatusLiveGreen)
+                        }
+                    }
+                ) {
+                    Icon(Icons.Rounded.FolderCopy, contentDescription = stringResource(R.string.tab_files))
+                }
+            },
+            label = { Text(stringResource(R.string.tab_files), fontSize = 10.sp) },
+            colors = railColors
         )
         NavigationRailItem(
             selected = selectedTab == RemoteTab.CALLS_ALERTS,
@@ -462,26 +512,14 @@ private fun AdaptiveNavigationRail(
                 }
             },
             label = { Text(stringResource(R.string.tab_calls_alerts), fontSize = 10.sp) },
-            colors = NavigationRailItemDefaults.colors(
-                selectedIconColor = ChampagneGold,
-                selectedTextColor = ChampagneGold,
-                indicatorColor = ChampagneGoldTint,
-                unselectedIconColor = TextMuted,
-                unselectedTextColor = TextMuted
-            )
+            colors = railColors
         )
         NavigationRailItem(
             selected = selectedTab == RemoteTab.AI_APPS,
             onClick = { onSelectTab(RemoteTab.AI_APPS) },
             icon = { Icon(Icons.Rounded.Apps, contentDescription = stringResource(R.string.tab_ai_apps)) },
             label = { Text(stringResource(R.string.tab_ai_apps), fontSize = 10.sp) },
-            colors = NavigationRailItemDefaults.colors(
-                selectedIconColor = ChampagneGold,
-                selectedTextColor = ChampagneGold,
-                indicatorColor = ChampagneGoldTint,
-                unselectedIconColor = TextMuted,
-                unselectedTextColor = TextMuted
-            )
+            colors = railColors
         )
     }
 }
@@ -489,11 +527,22 @@ private fun AdaptiveNavigationRail(
 @Composable
 private fun TopBrandHeader(
     pcName: String,
-    wsConnected: Boolean,
+    transport: TrackpadTransport,
     showScreen: Boolean,
     onToggleScreen: () -> Unit,
     onLockClick: () -> Unit
 ) {
+    val dotColor = when (transport) {
+        is TrackpadTransport.UdpActive -> StatusLiveGreen
+        TrackpadTransport.WebSocketFallback -> ChampagneGold
+        TrackpadTransport.Disconnected -> StatusAmber
+    }
+    val statusText = when (transport) {
+        is TrackpadTransport.UdpActive -> stringResource(R.string.brand_subtitle_udp_live, transport.latencyMs)
+        TrackpadTransport.WebSocketFallback -> stringResource(R.string.brand_subtitle_ws_fallback)
+        TrackpadTransport.Disconnected -> stringResource(R.string.brand_subtitle_reconnecting)
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -522,14 +571,10 @@ private fun TopBrandHeader(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(if (wsConnected) StatusLiveGreen else StatusAmber)
+                            .background(dotColor)
                     )
                     Text(
-                        text = "$pcName • " + if (wsConnected) {
-                            stringResource(R.string.brand_subtitle_connected)
-                        } else {
-                            stringResource(R.string.brand_subtitle_reconnecting)
-                        },
+                        text = "$pcName • $statusText",
                         color = TextMuted,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
@@ -642,6 +687,7 @@ private fun StatReadout(label: String, value: String) {
 private fun TabSelectorBar(
     selectedTab: RemoteTab,
     hasUnreadAlerts: Boolean,
+    hasActiveTransfers: Boolean,
     onSelectTab: (RemoteTab) -> Unit
 ) {
     val barShape = RoundedCornerShape(14.dp)
@@ -663,12 +709,20 @@ private fun TabSelectorBar(
             modifier = Modifier.weight(1f)
         )
         TabPill(
+            label = stringResource(R.string.tab_files),
+            selected = selectedTab == RemoteTab.FILES,
+            showDot = hasActiveTransfers,
+            testTag = "tab_files",
+            onClick = { onSelectTab(RemoteTab.FILES) },
+            modifier = Modifier.weight(0.85f)
+        )
+        TabPill(
             label = stringResource(R.string.tab_calls_alerts),
             selected = selectedTab == RemoteTab.CALLS_ALERTS,
             showDot = hasUnreadAlerts,
             testTag = "tab_calls_alerts",
             onClick = { onSelectTab(RemoteTab.CALLS_ALERTS) },
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(0.85f)
         )
         TabPill(
             label = stringResource(R.string.tab_ai_apps),
@@ -676,7 +730,7 @@ private fun TabSelectorBar(
             showDot = false,
             testTag = "tab_ai_apps",
             onClick = { onSelectTab(RemoteTab.AI_APPS) },
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1.1f)
         )
     }
 }

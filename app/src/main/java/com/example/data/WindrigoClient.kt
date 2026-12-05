@@ -9,43 +9,53 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.URLEncoder
 import java.security.KeyStore
 import java.security.cert.X509Certificate
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
 /**
- * Local-LAN client aligned 100% with final_windrigo.py:
- * - Auth: POST /auth {"pin"} -> {"status":"ok","token":"..."}, GET /logout
+ * Local-LAN client aligned with Windrigo v2 hardened PC companion (and backward-compatible with final_windrigo.py):
+ * - Hardened Auth: POST /auth {pin, device_id, device_name, device_secret} -> ok | pending_approval | denied | 429 lockout
+ * - Approval Polling: POST /auth/status {request_id, device_id, device_secret}
  * - Telemetry: GET /sync_state -> {"telemetry":{cpu, ram, battery_percent, battery_plugged, call, notifications, clipboard}}
- * - Input: RFC-6455 WebSocket /ws?token=... (M:dx,dy / S:amount / C:cmd) + HTTP fallbacks (/move, /scroll, /cmd, /type, /slider)
- * - Screen: POST /toggle_screen {"enabled":bool} + MJPEG /video_feed?token=...
- * - Calls & Audio: POST /call_control, POST /call_audio_chunk (16kHz WAV), POST /test_notification
- * - Smart Commander & Launch: POST /ai_command {"prompt"}, POST /voice_listen, POST /voice_dictate, POST /launch, POST /clipboard, POST /power
- * - Pinned X.509 trust verification for the server's built-in HTTPS :5443 NexusPCRemote certificate
+ * - Fallback Input: RFC-6455 WebSocket /ws?token=... (M:dx,dy / S:amount / C:cmd) + HTTP (/cmd, /type, /slider)
+ * - Live Screen: POST /toggle_screen + MJPEG /video_feed?token=...
+ * - Local Wi-Fi File Transfer: GET /files/list, chunked POST /files/upload, chunked GET /files/download
+ * - Pinned X.509 trust verification for the server's built-in HTTPS :5443 Windrigo/NexusPCRemote certificate
  */
 class WindrigoClient {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val wavMediaType = "audio/wav".toMediaType()
+    private val octetStreamType = "application/octet-stream".toMediaType()
 
-    private val okHttpClient: OkHttpClient = buildPinnedOkHttpClient(connectTimeoutMs = 3500L, readTimeoutMs = 5000L)
+    private val okHttpClient: OkHttpClient = buildPinnedOkHttpClient(connectTimeoutMs = 3500L, readTimeoutMs = 6000L)
     private val voiceOkHttpClient: OkHttpClient = buildPinnedOkHttpClient(connectTimeoutMs = 3500L, readTimeoutMs = 15000L)
-    private val streamOkHttpClient: OkHttpClient = buildPinnedOkHttpClient(connectTimeoutMs = 4000L, readTimeoutMs = 0L)
+    private val streamOkHttpClient: OkHttpClient = buildPinnedOkHttpClient(connectTimeoutMs = 4500L, readTimeoutMs = 0L, writeTimeoutSec = 0L)
+
+    private val activeTransferCalls = ConcurrentHashMap<String, Call>()
 
     @Volatile
     private var activeWebSocket: WebSocket? = null
@@ -56,31 +66,40 @@ class WindrigoClient {
     @Volatile
     private var activeToken: String? = null
 
+    @Volatile
+    private var activeDeviceId: String? = null
+
     private val _wsConnected = MutableStateFlow(false)
     val wsConnected: StateFlow<Boolean> = _wsConnected.asStateFlow()
 
-    fun configureSession(config: ConnectionConfig, token: String) {
+    fun configureSession(config: ConnectionConfig, token: String, deviceId: String) {
         activeConfig = config
         activeToken = token
+        activeDeviceId = deviceId
     }
 
     fun clearSession() {
+        cancelAllTransfers()
         disconnectWebSocket()
         activeConfig = null
         activeToken = null
+        activeDeviceId = null
     }
 
     fun connectWebSocket(
         config: ConnectionConfig,
         token: String,
+        deviceId: String,
         onDisconnected: () -> Unit = {}
     ) {
         disconnectWebSocket()
         activeConfig = config
         activeToken = token
+        activeDeviceId = deviceId
 
         val request = Request.Builder()
             .url(config.wsUrl(token))
+            .header("X-Device-Id", deviceId)
             .build()
 
         activeWebSocket = streamOkHttpClient.newWebSocket(
@@ -104,19 +123,19 @@ class WindrigoClient {
     }
 
     fun disconnectWebSocket() {
-        try {
-            activeWebSocket?.close(1000, "Client closed")
-        } catch (_: Exception) {
-        }
+        val ws = activeWebSocket
         activeWebSocket = null
         _wsConnected.value = false
+        try {
+            ws?.close(1000, "Client closed")
+        } catch (_: Exception) {
+        }
     }
 
     fun sendWsMove(dx: Float, dy: Float): Boolean {
         val ws = activeWebSocket ?: return false
         if (!_wsConnected.value) return false
-        val formatted = String.format(Locale.US, "M:%.2f,%.2f", dx, dy)
-        return ws.send(formatted)
+        return ws.send(String.format(Locale.US, "M:%.2f,%.2f", dx, dy))
     }
 
     fun sendWsScroll(amount: Int): Boolean {
@@ -133,13 +152,15 @@ class WindrigoClient {
 
     /**
      * Authenticates with smart protocol negotiation when mode == AUTO:
-     * tries HTTPS :5443 (pinned NexusPCRemote cert) first, then seamlessly falls back to HTTP :5000.
+     * prioritizes encrypted HTTPS :5443 first, falling back to HTTP :5000 only if :5443 is unreachable.
      */
     suspend fun loginSmart(
         host: String,
         protocolMode: ProtocolMode,
         customPort: Int?,
-        pin: String
+        pin: String,
+        identity: DeviceIdentity,
+        deviceToken: String? = null
     ): LoginResult {
         val candidates = when (protocolMode) {
             ProtocolMode.HTTPS -> listOf(ConnectionConfig(host, useHttps = true, customPort = customPort))
@@ -152,9 +173,10 @@ class WindrigoClient {
 
         var lastError: String? = null
         for (candidate in candidates) {
-            val result = login(candidate, pin)
-            if (result.ok) return result
-            // If server explicitly rejected the PIN with 401, stop immediately instead of retrying another port
+            val result = login(candidate, pin, identity, deviceToken)
+            if (result.ok || result.pendingApproval || result.denied || result.lockedOut || result.revoked) {
+                return result
+            }
             if (result.error?.contains("PIN", ignoreCase = true) == true) {
                 return result
             }
@@ -163,39 +185,33 @@ class WindrigoClient {
 
         return LoginResult(
             ok = false,
-            error = lastError ?: "Cannot reach $host. Ensure final_windrigo.py is running on the same Wi-Fi."
+            error = lastError ?: "Cannot reach $host. Ensure Windrigo PC is running on the same Wi-Fi."
         )
     }
 
-    suspend fun login(config: ConnectionConfig, pin: String): LoginResult = withContext(Dispatchers.IO) {
+    suspend fun login(
+        config: ConnectionConfig,
+        pin: String,
+        identity: DeviceIdentity,
+        deviceToken: String? = null
+    ): LoginResult = withContext(Dispatchers.IO) {
         try {
-            val payload = JSONObject().put("pin", pin.trim()).toString()
+            val payload = JSONObject()
+                .put("pin", pin.trim())
+                .put("device_id", identity.deviceId)
+                .put("device_name", identity.deviceName)
+                .put("device_secret", identity.deviceSecret)
+            if (!deviceToken.isNullOrBlank()) {
+                payload.put("device_token", deviceToken.trim())
+            }
+
             val req = Request.Builder()
                 .url("${config.baseUrl}/auth")
-                .post(payload.toRequestBody(jsonMediaType))
+                .post(payload.toString().toRequestBody(jsonMediaType))
                 .build()
 
             okHttpClient.newCall(req).execute().use { res ->
-                val raw = res.body?.string().orEmpty()
-                val json = parseJsonOrNull(raw)
-                val statusOk = json?.optString("status").equals("ok", ignoreCase = true) ||
-                    json?.optBoolean("ok", false) == true
-                if (res.isSuccessful && statusOk) {
-                    val token = json?.optString("token", "").orEmpty()
-                    if (token.isNotBlank()) {
-                        configureSession(config, token)
-                        LoginResult(ok = true, token = token, resolvedConfig = config)
-                    } else {
-                        LoginResult(ok = false, error = "Server returned empty session token.")
-                    }
-                } else {
-                    val msg = if (res.code == 401) {
-                        "Incorrect PIN. Check the PIN shown on your PC."
-                    } else {
-                        json?.optString("error")?.takeIf { it.isNotBlank() } ?: "Server error (HTTP ${res.code})"
-                    }
-                    LoginResult(ok = false, error = msg)
-                }
+                parseAuthResponse(res, config, identity)
             }
         } catch (_: Exception) {
             LoginResult(
@@ -205,17 +221,125 @@ class WindrigoClient {
         }
     }
 
+    suspend fun pollApprovalStatus(
+        config: ConnectionConfig,
+        requestId: String,
+        identity: DeviceIdentity
+    ): LoginResult = withContext(Dispatchers.IO) {
+        try {
+            val payload = JSONObject()
+                .put("request_id", requestId)
+                .put("device_id", identity.deviceId)
+                .put("device_secret", identity.deviceSecret)
+                .toString()
+
+            val req = Request.Builder()
+                .url("${config.baseUrl}/auth/status")
+                .post(payload.toRequestBody(jsonMediaType))
+                .build()
+
+            okHttpClient.newCall(req).execute().use { res ->
+                parseAuthResponse(res, config, identity)
+            }
+        } catch (_: Exception) {
+            LoginResult(ok = false, error = "Lost contact with PC while waiting for approval.")
+        }
+    }
+
+    private fun parseAuthResponse(
+        res: Response,
+        config: ConnectionConfig,
+        identity: DeviceIdentity
+    ): LoginResult {
+        val raw = res.body?.string().orEmpty()
+        val json = parseJsonOrNull(raw)
+        val status = json?.optString("status").orEmpty().lowercase(Locale.US)
+
+        if (res.code == 429 || status == "locked_out") {
+            val retrySec = json?.optInt("retry_after", 30) ?: 30
+            return LoginResult(
+                ok = false,
+                lockedOut = true,
+                retryAfterSec = retrySec.coerceAtLeast(1),
+                error = json?.optString("error")?.ifBlank { null }
+                    ?: "Too many wrong PIN attempts. Retry in ${retrySec}s or reset from PC tray."
+            )
+        }
+
+        if (res.code == 202 || status == "pending_approval") {
+            val reqId = json?.optString("request_id").orEmpty()
+            return LoginResult(
+                ok = false,
+                pendingApproval = true,
+                requestId = reqId,
+                resolvedConfig = config
+            )
+        }
+
+        if (res.code == 403 || status == "denied") {
+            return LoginResult(
+                ok = false,
+                denied = true,
+                error = json?.optString("error")?.ifBlank { null }
+                    ?: "Connection request was denied on your PC."
+            )
+        }
+
+        if (status == "revoked") {
+            return LoginResult(
+                ok = false,
+                revoked = true,
+                error = json?.optString("error")?.ifBlank { null }
+                    ?: "Trusted pairing was revoked on PC. Scan QR or enter the 6-digit PIN."
+            )
+        }
+
+        val statusOk = status == "ok" || json?.optBoolean("ok", false) == true
+        if (res.isSuccessful && statusOk) {
+            val token = json?.optString("token", "").orEmpty()
+            if (token.isNotBlank()) {
+                configureSession(config, token, identity.deviceId)
+                val returnedDeviceToken = json?.optString("device_token", "").orEmpty().ifBlank { null }
+                val udpPort = json?.optInt("udp_port", 0) ?: 0
+                val udpSessionId = json?.optInt("udp_session_id", 0) ?: 0
+                val udpKey = json?.optString("udp_key", "").orEmpty()
+                val udpParams = if (udpPort in 1..65535 && udpSessionId != 0 && udpKey.isNotBlank()) {
+                    UdpSessionParams(port = udpPort, sessionId = udpSessionId, keyHex = udpKey)
+                } else {
+                    null
+                }
+                return LoginResult(
+                    ok = true,
+                    token = token,
+                    deviceToken = returnedDeviceToken,
+                    udpParams = udpParams,
+                    resolvedConfig = config
+                )
+            }
+            return LoginResult(ok = false, error = "Server returned an empty session token.")
+        }
+
+        val msg = if (res.code == 401) {
+            json?.optString("error")?.ifBlank { null }
+                ?: "Incorrect PIN. Open 'Show QR & PIN Window' from your PC system tray."
+        } else {
+            json?.optString("error")?.ifBlank { null } ?: "Server error (HTTP ${res.code})"
+        }
+        return LoginResult(ok = false, error = msg)
+    }
+
     suspend fun logout() = withContext(Dispatchers.IO) {
         val cfg = activeConfig
         val token = activeToken
+        val devId = activeDeviceId
         try {
             if (cfg != null && token != null) {
-                val req = Request.Builder()
+                val reqBuilder = Request.Builder()
                     .url("${cfg.baseUrl}/logout")
                     .header("X-Auth-Token", token)
                     .get()
-                    .build()
-                okHttpClient.newCall(req).execute().close()
+                if (!devId.isNullOrBlank()) reqBuilder.header("X-Device-Id", devId)
+                okHttpClient.newCall(reqBuilder.build()).execute().close()
             }
         } catch (_: Exception) {
         } finally {
@@ -227,15 +351,10 @@ class WindrigoClient {
         val cfg = activeConfig ?: return@withContext Result.failure(IllegalStateException("Not connected"))
         val token = activeToken ?: return@withContext Result.failure(IllegalStateException("No token"))
         try {
-            val req = Request.Builder()
-                .url("${cfg.baseUrl}/sync_state")
-                .header("X-Auth-Token", token)
-                .get()
-                .build()
-
+            val req = buildAuthedRequest("${cfg.baseUrl}/sync_state", token).get().build()
             okHttpClient.newCall(req).execute().use { res ->
-                if (res.code == 401) {
-                    return@withContext Result.failure(SecurityException("Session expired"))
+                if (res.code == 401 || res.code == 403) {
+                    return@withContext Result.failure(SecurityException("Session expired or revoked"))
                 }
                 if (!res.isSuccessful) {
                     return@withContext Result.failure(RuntimeException("Sync HTTP ${res.code}"))
@@ -249,6 +368,266 @@ class WindrigoClient {
             Result.failure(e)
         }
     }
+
+    // --- Fast Non-Recursive PC File Browser & Local Wi-Fi File Transfer APIs ---
+
+    suspend fun browsePcDirectory(path: String = ""): Result<PcDirectoryListing> = withContext(Dispatchers.IO) {
+        val cfg = activeConfig ?: return@withContext Result.failure(IllegalStateException("Not connected"))
+        val token = activeToken ?: return@withContext Result.failure(IllegalStateException("No token"))
+        try {
+            val url = if (path.isBlank()) {
+                "${cfg.baseUrl}/files"
+            } else {
+                val encoded = URLEncoder.encode(path, "UTF-8")
+                "${cfg.baseUrl}/files?path=$encoded"
+            }
+            val req = buildAuthedRequest(url, token).get().build()
+            okHttpClient.newCall(req).execute().use { res ->
+                if (res.code == 401 || res.code == 403) {
+                    return@withContext Result.failure(SecurityException("Session expired"))
+                }
+                if (res.code == 404 && path.isBlank()) {
+                    // Backward-compatible fallback for older servers that only expose /files/list
+                    return@withContext listLegacyDownloads(cfg, token)
+                }
+                if (!res.isSuccessful) {
+                    return@withContext Result.failure(RuntimeException("Files HTTP ${res.code}"))
+                }
+                val json = parseJsonOrNull(res.body?.string().orEmpty())
+                    ?: return@withContext Result.success(
+                        PcDirectoryListing(path = path, parentPath = null, label = "This PC", entries = emptyList())
+                    )
+                val entriesArr = json.optJSONArray("entries") ?: json.optJSONArray("files") ?: JSONArray()
+                val parsed = buildList {
+                    for (i in 0 until entriesArr.length()) {
+                        val obj = entriesArr.optJSONObject(i) ?: continue
+                        val name = obj.optString("name").trim()
+                        if (name.isEmpty()) continue
+                        val rawType = obj.optString("type", "file").lowercase(Locale.US)
+                        val category = obj.optString("category", "").lowercase(Locale.US)
+                        val entryType = when {
+                            rawType == "drive" || category == "drive" -> PcEntryType.DRIVE
+                            rawType == "folder" && category == "standard" -> PcEntryType.STANDARD_FOLDER
+                            rawType == "folder" -> PcEntryType.FOLDER
+                            else -> PcEntryType.FILE
+                        }
+                        add(
+                            PcFileEntry(
+                                name = name,
+                                path = obj.optString("path", ""),
+                                entryType = entryType,
+                                sizeBytes = obj.optLong("size", 0L).coerceAtLeast(0L),
+                                freeBytes = obj.optLong("free", 0L).coerceAtLeast(0L),
+                                modifiedEpochSec = obj.optLong("modified", 0L),
+                                extension = if (entryType == PcEntryType.FILE) {
+                                    name.substringAfterLast('.', "").lowercase(Locale.US)
+                                } else {
+                                    ""
+                                }
+                            )
+                        )
+                    }
+                }
+                val parentPath = if (json.has("parent") && !json.isNull("parent")) {
+                    json.optString("parent")
+                } else {
+                    null
+                }
+                val label = json.optString("label", if (path.isBlank()) "This PC" else path)
+                Result.success(
+                    PcDirectoryListing(
+                        path = json.optString("path", path),
+                        parentPath = parentPath,
+                        label = label,
+                        entries = parsed
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun listLegacyDownloads(cfg: ConnectionConfig, token: String): Result<PcDirectoryListing> {
+        val req = buildAuthedRequest("${cfg.baseUrl}/files/list", token).get().build()
+        return okHttpClient.newCall(req).execute().use { res ->
+            if (res.code == 401 || res.code == 403) {
+                return Result.failure(SecurityException("Session expired"))
+            }
+            if (!res.isSuccessful) {
+                return Result.failure(RuntimeException("Files HTTP ${res.code}"))
+            }
+            val json = parseJsonOrNull(res.body?.string().orEmpty())
+                ?: return Result.success(PcDirectoryListing("", null, "Downloads", emptyList()))
+            val arr = json.optJSONArray("files") ?: JSONArray()
+            val items = buildList {
+                for (i in 0 until arr.length()) {
+                    val f = arr.optJSONObject(i) ?: continue
+                    val name = f.optString("name").trim()
+                    if (name.isEmpty()) continue
+                    add(
+                        PcFileEntry(
+                            name = name,
+                            path = f.optString("path", ""),
+                            entryType = PcEntryType.FILE,
+                            sizeBytes = f.optLong("size", 0L).coerceAtLeast(0L),
+                            modifiedEpochSec = f.optLong("modified", 0L),
+                            extension = name.substringAfterLast('.', "").lowercase(Locale.US)
+                        )
+                    )
+                }
+            }
+            Result.success(PcDirectoryListing("", null, "Downloads", items))
+        }
+    }
+
+    suspend fun uploadFileStream(
+        transferId: String,
+        fileName: String,
+        totalBytes: Long,
+        targetDir: String? = null,
+        openStream: () -> InputStream?,
+        onProgress: (bytesSent: Long, speedBps: Long) -> Unit
+    ): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
+        val cfg = activeConfig ?: return@withContext Result.failure(IllegalStateException("Not connected"))
+        val token = activeToken ?: return@withContext Result.failure(IllegalStateException("No token"))
+
+        val safeHeaderName = URLEncoder.encode(fileName, "UTF-8").replace("+", "%20")
+        val streamingBody = object : RequestBody() {
+            override fun contentType() = octetStreamType
+            override fun contentLength(): Long = if (totalBytes > 0L) totalBytes else -1L
+            override fun isOneShot(): Boolean = true
+
+            override fun writeTo(sink: BufferedSink) {
+                val input = openStream() ?: throw IllegalStateException("Cannot read selected file")
+                input.use { stream ->
+                    val buffer = ByteArray(64 * 1024)
+                    var sent = 0L
+                    val startNs = System.nanoTime()
+                    var lastReportMs = 0L
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read == -1) break
+                        sink.write(buffer, 0, read)
+                        sent += read
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - lastReportMs >= 80L || sent == totalBytes) {
+                            lastReportMs = nowMs
+                            val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.05)
+                            onProgress(sent, (sent / elapsedSec).toLong())
+                        }
+                    }
+                    sink.flush()
+                    val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.05)
+                    onProgress(sent, (sent / elapsedSec).toLong())
+                }
+            }
+        }
+
+        val reqBuilder = buildAuthedRequest("${cfg.baseUrl}/files/upload", token)
+            .header("X-File-Name", safeHeaderName)
+        if (!targetDir.isNullOrBlank()) {
+            val encodedDir = URLEncoder.encode(targetDir, "UTF-8").replace("+", "%20")
+            reqBuilder.header("X-Target-Dir", encodedDir)
+        }
+        val req = reqBuilder.post(streamingBody).build()
+
+        val call = streamOkHttpClient.newCall(req)
+        activeTransferCalls[transferId] = call
+        try {
+            call.execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                val json = parseJsonOrNull(raw)
+                if (res.isSuccessful) {
+                    val savedAs = json?.optString("saved_as").orEmpty().ifBlank { fileName }
+                    val savedDir = json?.optString("saved_dir").orEmpty().ifBlank { "Downloads" }
+                    Result.success(savedAs to savedDir)
+                } else {
+                    val err = json?.optString("error")?.ifBlank { null } ?: "Upload failed (HTTP ${res.code})"
+                    Result.failure(RuntimeException(err))
+                }
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            activeTransferCalls.remove(transferId)
+        }
+    }
+
+    suspend fun downloadFileStream(
+        transferId: String,
+        fileName: String,
+        filePath: String = "",
+        expectedBytes: Long,
+        outputStreamProvider: () -> OutputStream?,
+        onProgress: (bytesReceived: Long, totalBytes: Long, speedBps: Long) -> Unit
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val cfg = activeConfig ?: return@withContext Result.failure(IllegalStateException("Not connected"))
+        val token = activeToken ?: return@withContext Result.failure(IllegalStateException("No token"))
+
+        val query = if (filePath.isNotBlank()) {
+            "path=${URLEncoder.encode(filePath, "UTF-8")}"
+        } else {
+            "name=${URLEncoder.encode(fileName, "UTF-8")}"
+        }
+        val req = buildAuthedRequest("${cfg.baseUrl}/files/download?$query", token)
+            .get()
+            .build()
+
+        val call = streamOkHttpClient.newCall(req)
+        activeTransferCalls[transferId] = call
+        try {
+            call.execute().use { res ->
+                if (!res.isSuccessful) {
+                    return@withContext Result.failure(RuntimeException("Download failed (HTTP ${res.code})"))
+                }
+                val body = res.body ?: return@withContext Result.failure(RuntimeException("Empty file response"))
+                val total = body.contentLength().takeIf { it > 0L } ?: expectedBytes
+                val out = outputStreamProvider()
+                    ?: return@withContext Result.failure(IllegalStateException("Could not create file in Downloads"))
+
+                out.use { sink ->
+                    body.byteStream().use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        var received = 0L
+                        val startNs = System.nanoTime()
+                        var lastReportMs = 0L
+                        while (currentCoroutineContext().isActive) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            sink.write(buffer, 0, read)
+                            received += read
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastReportMs >= 80L || (total > 0 && received >= total)) {
+                                lastReportMs = nowMs
+                                val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.05)
+                                onProgress(received, total, (received / elapsedSec).toLong())
+                            }
+                        }
+                        sink.flush()
+                        val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.05)
+                        onProgress(received, total, (received / elapsedSec).toLong())
+                    }
+                }
+                Result.success(Unit)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            activeTransferCalls.remove(transferId)
+        }
+    }
+
+    fun cancelTransfer(transferId: String) {
+        activeTransferCalls.remove(transferId)?.cancel()
+    }
+
+    fun cancelAllTransfers() {
+        activeTransferCalls.values.forEach { it.cancel() }
+        activeTransferCalls.clear()
+    }
+
+    // --- Core PC Remote Actions ---
 
     suspend fun toggleScreen(enabled: Boolean): Boolean {
         return postOk("/toggle_screen", JSONObject().put("enabled", enabled))
@@ -367,9 +746,7 @@ class WindrigoClient {
         val cfg = activeConfig ?: return@withContext false
         val token = activeToken ?: return@withContext false
         try {
-            val req = Request.Builder()
-                .url("${cfg.baseUrl}/call_audio_chunk")
-                .header("X-Auth-Token", token)
+            val req = buildAuthedRequest("${cfg.baseUrl}/call_audio_chunk", token)
                 .post(wavBytes.toRequestBody(wavMediaType))
                 .build()
             okHttpClient.newCall(req).execute().use { it.isSuccessful }
@@ -378,19 +755,11 @@ class WindrigoClient {
         }
     }
 
-    /**
-     * Streams multipart MJPEG frames from /video_feed?token=... until coroutine is cancelled.
-     */
     suspend fun streamVideoFeed(onFrame: (Bitmap) -> Unit) = withContext(Dispatchers.IO) {
         val cfg = activeConfig ?: return@withContext
         val token = activeToken ?: return@withContext
 
-        val req = Request.Builder()
-            .url(cfg.videoFeedUrl(token))
-            .header("X-Auth-Token", token)
-            .get()
-            .build()
-
+        val req = buildAuthedRequest(cfg.videoFeedUrl(token), token).get().build()
         val call = streamOkHttpClient.newCall(req)
         try {
             call.execute().use { response ->
@@ -434,23 +803,27 @@ class WindrigoClient {
                 }
             }
         } catch (_: Exception) {
-            // Stream closed or cancelled cleanly
+            // Stream closed cleanly
         } finally {
             call.cancel()
         }
     }
 
-    /**
-     * Posts JSON to an endpoint that may return plain text "ok" (final_windrigo.py's ok_response())
-     * or a JSON status body.
-     */
+    private fun buildAuthedRequest(url: String, token: String): Request.Builder {
+        val builder = Request.Builder()
+            .url(url)
+            .header("X-Auth-Token", token)
+        activeDeviceId?.takeIf { it.isNotBlank() }?.let {
+            builder.header("X-Device-Id", it)
+        }
+        return builder
+    }
+
     private suspend fun postOk(path: String, body: JSONObject): Boolean = withContext(Dispatchers.IO) {
         val cfg = activeConfig ?: return@withContext false
         val token = activeToken ?: return@withContext false
         try {
-            val req = Request.Builder()
-                .url("${cfg.baseUrl}$path")
-                .header("X-Auth-Token", token)
+            val req = buildAuthedRequest("${cfg.baseUrl}$path", token)
                 .post(body.toString().toRequestBody(jsonMediaType))
                 .build()
             okHttpClient.newCall(req).execute().use { it.isSuccessful }
@@ -467,9 +840,7 @@ class WindrigoClient {
         val cfg = activeConfig ?: return@withContext null
         val token = activeToken ?: return@withContext null
         try {
-            val req = Request.Builder()
-                .url("${cfg.baseUrl}$path")
-                .header("X-Auth-Token", token)
+            val req = buildAuthedRequest("${cfg.baseUrl}$path", token)
                 .post(body.toString().toRequestBody(jsonMediaType))
                 .build()
             val client = if (useVoiceTimeout) voiceOkHttpClient else okHttpClient
@@ -494,7 +865,6 @@ class WindrigoClient {
     }
 
     private fun parseSyncState(root: JSONObject): SyncState {
-        // final_windrigo.py wraps telemetry inside {"telemetry": {...}}
         val json = root.optJSONObject("telemetry") ?: root
         val callObj = json.optJSONObject("call")
         val callInfo = if (callObj != null) parseCallInfo(callObj) else CallInfo()
@@ -548,11 +918,12 @@ class WindrigoClient {
     companion object {
         fun buildPinnedOkHttpClient(
             connectTimeoutMs: Long,
-            readTimeoutMs: Long
+            readTimeoutMs: Long,
+            writeTimeoutSec: Long = 10L
         ): OkHttpClient {
             val builder = OkHttpClient.Builder()
                 .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
-                .writeTimeout(5, TimeUnit.SECONDS)
+                .writeTimeout(writeTimeoutSec, TimeUnit.SECONDS)
                 .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
                 .pingInterval(15, TimeUnit.SECONDS)
 
@@ -570,7 +941,7 @@ class WindrigoClient {
                     override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
                         val leaf = chain.firstOrNull()
                         val subject = leaf?.subjectX500Principal?.name.orEmpty()
-                        if (subject.contains("NexusPCRemote", ignoreCase = true)) {
+                        if (isWindrigoLocalCertSubject(subject)) {
                             return
                         }
                         systemTm.checkServerTrusted(chain, authType)
@@ -587,7 +958,8 @@ class WindrigoClient {
                 builder.hostnameVerifier { hostname, session ->
                     if (isPrivateLanHost(hostname)) {
                         val peerCert = session.peerCertificates.firstOrNull() as? X509Certificate
-                        peerCert?.subjectX500Principal?.name?.contains("NexusPCRemote", ignoreCase = true) == true
+                        val subject = peerCert?.subjectX500Principal?.name.orEmpty()
+                        isWindrigoLocalCertSubject(subject)
                     } else {
                         javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().verify(hostname, session)
                     }
@@ -597,6 +969,11 @@ class WindrigoClient {
             }
 
             return builder.build()
+        }
+
+        private fun isWindrigoLocalCertSubject(subject: String): Boolean {
+            return subject.contains("NexusPCRemote", ignoreCase = true) ||
+                subject.contains("WindrigoPC", ignoreCase = true)
         }
 
         fun isPrivateLanHost(host: String): Boolean {

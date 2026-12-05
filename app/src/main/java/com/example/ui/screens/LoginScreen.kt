@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,6 +37,8 @@ import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,6 +85,7 @@ import com.example.ui.theme.GunmetalBottom
 import com.example.ui.theme.ObsidianBottom
 import com.example.ui.theme.ObsidianDeep
 import com.example.ui.theme.ObsidianTop
+import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusLiveGreen
 import com.example.ui.theme.SubtleBorder
 import com.example.ui.theme.TextMuted
@@ -102,8 +108,12 @@ fun LoginScreen(
     onProtocolModeChange: (ProtocolMode) -> Unit,
     onRememberPinChange: (Boolean) -> Unit,
     onAutoReconnectChange: (Boolean) -> Unit,
-    onUnlockClick: () -> Unit
+    onUnlockClick: () -> Unit,
+    onCancelApproval: () -> Unit
 ) {
+    BackHandler(enabled = state.awaitingPcApproval) {
+        onCancelApproval()
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -546,6 +556,34 @@ fun LoginScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
+                if (state.lockoutSecondsRemaining > 0) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(StatusAmber.copy(alpha = 0.14f))
+                            .border(1.dp, StatusAmber.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("lockout_countdown_banner"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Timer,
+                            contentDescription = null,
+                            tint = StatusAmber,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.login_lockout_banner, state.lockoutSecondsRemaining),
+                            color = StatusAmber,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
                 if (state.isConnecting) {
                     Box(
                         modifier = Modifier
@@ -573,10 +611,16 @@ fun LoginScreen(
                         }
                     }
                 } else {
+                    val isLockedOut = state.lockoutSecondsRemaining > 0
                     MetallicButton(
-                        text = stringResource(R.string.login_unlock_button),
-                        icon = Icons.Rounded.LockOpen,
+                        text = if (isLockedOut) {
+                            stringResource(R.string.login_locked_button, state.lockoutSecondsRemaining)
+                        } else {
+                            stringResource(R.string.login_unlock_button)
+                        },
+                        icon = if (isLockedOut) Icons.Rounded.Timer else Icons.Rounded.LockOpen,
                         onClick = onUnlockClick,
+                        enabled = !isLockedOut,
                         style = MetallicButtonStyle.GOLD,
                         testTag = "unlock_remote_button",
                         modifier = Modifier
@@ -585,7 +629,7 @@ fun LoginScreen(
                     )
                 }
 
-                if (state.loginError != null) {
+                if (state.loginError != null && state.lockoutSecondsRemaining == 0) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = state.loginError,
@@ -605,6 +649,101 @@ fun LoginScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+        }
+
+        // First-Time PC Approval Waiting Modal Overlay
+        AnimatedVisibility(
+            visible = state.awaitingPcApproval,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(ObsidianBottom.copy(alpha = 0.88f))
+                    .clickable(enabled = true, onClick = {})
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                GunmetalCard(
+                    modifier = Modifier
+                        .widthIn(max = 400.dp)
+                        .fillMaxWidth()
+                        .testTag("pc_approval_overlay"),
+                    contentPadding = PaddingValues(22.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(ChampagneGoldTint)
+                                .border(1.5.dp, ChampagneGoldBorder, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = ChampagneGold,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(56.dp)
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.VerifiedUser,
+                                contentDescription = null,
+                                tint = ChampagneGold,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+
+                        Text(
+                            text = stringResource(R.string.approval_title),
+                            color = ChampagneGold,
+                            style = MaterialTheme.typography.titleLarge,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Text(
+                            text = stringResource(
+                                R.string.approval_subtitle,
+                                state.pendingApprovalHost.ifBlank { state.hostInput }
+                            ),
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ObsidianDeep)
+                                .border(1.dp, SubtleBorder, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.approval_device_badge, state.deviceDisplayName),
+                                color = TextMuted,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        MetallicButton(
+                            text = stringResource(R.string.approval_cancel),
+                            onClick = onCancelApproval,
+                            style = MetallicButtonStyle.DANGER,
+                            testTag = "cancel_approval_button",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -691,9 +830,10 @@ private fun SavedPcRow(
                 Text(
                     text = buildString {
                         append(profile.subtitle)
-                        if (!profile.rememberedPin.isNullOrBlank()) append(" • PIN saved")
+                        if (profile.isTrustedDevice) append(" • Trusted")
+                        else if (!profile.rememberedPin.isNullOrBlank()) append(" • PIN saved")
                     },
-                    color = TextMuted,
+                    color = if (profile.isTrustedDevice) StatusLiveGreen else TextMuted,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

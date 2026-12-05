@@ -1,15 +1,19 @@
 package com.example.data
 
 import android.content.Context
+import android.os.Build
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.SecureRandom
+import java.util.UUID
 
 private val Context.windrigoDataStore by preferencesDataStore(name = "windrigo_prefs")
 
@@ -32,6 +36,8 @@ class PreferencesStore(private val context: Context) {
     private val keyAutoReconnect = booleanPreferencesKey("auto_reconnect")
     private val keyRememberPinDefault = booleanPreferencesKey("remember_pin_default")
     private val keyProfilesJson = stringPreferencesKey("saved_profiles_json")
+    private val keyDeviceId = stringPreferencesKey("device_id")
+    private val keyDeviceSecret = stringPreferencesKey("device_secret")
 
     val settingsFlow: Flow<SavedSettings> = context.windrigoDataStore.data.map { prefs ->
         val modeName = prefs[keyProtocolMode]
@@ -45,6 +51,40 @@ class PreferencesStore(private val context: Context) {
             autoReconnect = prefs[keyAutoReconnect] ?: true,
             rememberPinDefault = prefs[keyRememberPinDefault] ?: true,
             savedProfiles = profiles
+        )
+    }
+
+    /**
+     * Returns or generates a cryptographically strong persistent identity for this Android phone,
+     * used for first-time PC approval and returning trusted-device authentication.
+     */
+    suspend fun getOrCreateDeviceIdentity(): DeviceIdentity {
+        val current = context.windrigoDataStore.data.first()
+        val existingId = current[keyDeviceId]
+        val existingSecret = current[keyDeviceSecret]
+        val friendlyName = buildDeviceDisplayName()
+
+        if (!existingId.isNullOrBlank() && !existingSecret.isNullOrBlank()) {
+            return DeviceIdentity(
+                deviceId = existingId,
+                deviceSecret = existingSecret,
+                deviceName = friendlyName
+            )
+        }
+
+        val newId = UUID.randomUUID().toString()
+        val randomBytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val newSecret = randomBytes.joinToString("") { "%02x".format(it) }
+
+        context.windrigoDataStore.edit { prefs ->
+            prefs[keyDeviceId] = newId
+            prefs[keyDeviceSecret] = newSecret
+        }
+
+        return DeviceIdentity(
+            deviceId = newId,
+            deviceSecret = newSecret,
+            deviceName = friendlyName
         )
     }
 
@@ -73,6 +113,19 @@ class PreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun clearDeviceTokenForHost(host: String) {
+        context.windrigoDataStore.edit { prefs ->
+            val updated = parseProfiles(prefs[keyProfilesJson].orEmpty()).map { p ->
+                if (p.host.equals(host, ignoreCase = true)) {
+                    p.copy(isTrustedDevice = false, deviceToken = null)
+                } else {
+                    p
+                }
+            }
+            prefs[keyProfilesJson] = serializeProfiles(updated)
+        }
+    }
+
     suspend fun saveAutoReconnect(enabled: Boolean) {
         context.windrigoDataStore.edit { prefs ->
             prefs[keyAutoReconnect] = enabled
@@ -89,6 +142,17 @@ class PreferencesStore(private val context: Context) {
         context.windrigoDataStore.edit { prefs ->
             prefs[keyAutoType] = enabled
         }
+    }
+
+    private fun buildDeviceDisplayName(): String {
+        val manufacturer = Build.MANUFACTURER.orEmpty().trim()
+        val model = Build.MODEL.orEmpty().trim()
+        return when {
+            model.isEmpty() -> "Android Phone"
+            model.startsWith(manufacturer, ignoreCase = true) -> model
+            manufacturer.isNotEmpty() -> "${manufacturer.replaceFirstChar { it.uppercase() }} $model"
+            else -> model
+        }.take(32)
     }
 
     private fun parseProfiles(raw: String): List<SavedPcProfile> {
@@ -108,6 +172,8 @@ class PreferencesStore(private val context: Context) {
                             useHttps = obj.optBoolean("useHttps", true),
                             customPort = obj.optInt("customPort", -1).takeIf { it in 1..65535 },
                             rememberedPin = obj.optString("rememberedPin").ifBlank { null },
+                            isTrustedDevice = obj.optBoolean("isTrustedDevice", false),
+                            deviceToken = obj.optString("deviceToken").ifBlank { null },
                             lastConnectedAt = obj.optLong("lastConnectedAt", 0L)
                         )
                     )
@@ -128,6 +194,8 @@ class PreferencesStore(private val context: Context) {
                 .put("useHttps", p.useHttps)
                 .put("customPort", p.customPort ?: -1)
                 .put("rememberedPin", p.rememberedPin.orEmpty())
+                .put("isTrustedDevice", p.isTrustedDevice)
+                .put("deviceToken", p.deviceToken.orEmpty())
                 .put("lastConnectedAt", p.lastConnectedAt)
             arr.put(obj)
         }

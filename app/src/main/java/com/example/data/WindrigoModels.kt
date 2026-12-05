@@ -4,6 +4,7 @@ import java.net.URI
 
 enum class RemoteTab {
     REMOTE_HUB,
+    FILES,
     CALLS_ALERTS,
     AI_APPS
 }
@@ -13,6 +14,18 @@ enum class ProtocolMode {
     HTTPS,
     HTTP
 }
+
+sealed class TrackpadTransport {
+    data class UdpActive(val latencyMs: Int) : TrackpadTransport()
+    data object WebSocketFallback : TrackpadTransport()
+    data object Disconnected : TrackpadTransport()
+}
+
+data class DeviceIdentity(
+    val deviceId: String,
+    val deviceSecret: String,
+    val deviceName: String
+)
 
 data class ParsedConnection(
     val host: String,
@@ -63,32 +76,36 @@ data class ConnectionConfig(
 
     companion object {
         /**
-         * Parses manual IP entries or QR code URLs from final_windrigo.py's /welcome screen:
-         * Examples:
+         * Parses manual IP entries or QR code payloads from Windrigo PC:
+         * - "https://192.168.1.42:5443/?pin=482913"
          * - "https://192.168.1.42:5443"
          * - "http://192.168.1.42:5000"
-         * - "https://192.168.1.42:5443/?pin=1234"
-         * - "192.168.1.42:5443"
+         * - "windrigo://192.168.1.42:5443?pin=482913"
          * - "192.168.1.42"
          */
         fun parseUserInput(raw: String, defaultMode: ProtocolMode = ProtocolMode.AUTO): ParsedConnection? {
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) return null
 
-            val hasScheme = trimmed.startsWith("http://", ignoreCase = true) ||
-                trimmed.startsWith("https://", ignoreCase = true)
-            val normalizedForUri = if (hasScheme) trimmed else "http://$trimmed"
+            val normalizedScheme = when {
+                trimmed.startsWith("windrigo://", ignoreCase = true) ->
+                    "https://" + trimmed.substringAfter("://")
+                trimmed.startsWith("http://", ignoreCase = true) ||
+                    trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+                else -> "https://$trimmed"
+            }
 
             return try {
-                val uri = URI(normalizedForUri)
+                val uri = URI(normalizedScheme)
                 val host = uri.host?.takeIf { it.isNotBlank() }
-                    ?: trimmed.removePrefix("http://").removePrefix("https://")
+                    ?: trimmed.substringAfter("://", trimmed)
                         .substringBefore("/").substringBefore("?").substringBefore(":").trim()
                 if (host.isBlank()) return null
 
                 val port = uri.port.takeIf { it in 1..65535 }
                 val mode = when {
-                    trimmed.startsWith("https://", ignoreCase = true) -> ProtocolMode.HTTPS
+                    trimmed.startsWith("https://", ignoreCase = true) ||
+                        trimmed.startsWith("windrigo://", ignoreCase = true) -> ProtocolMode.HTTPS
                     trimmed.startsWith("http://", ignoreCase = true) -> ProtocolMode.HTTP
                     port == 5443 -> ProtocolMode.HTTPS
                     port == 5000 -> ProtocolMode.HTTP
@@ -99,7 +116,9 @@ data class ConnectionConfig(
                     ?.split("&")
                     ?.mapNotNull { pair ->
                         val parts = pair.split("=", limit = 2)
-                        if (parts.size == 2 && parts[0].equals("pin", ignoreCase = true)) {
+                        if (parts.size == 2 && (parts[0].equals("pin", ignoreCase = true) ||
+                                parts[0].equals("code", ignoreCase = true))
+                        ) {
                             parts[1].filter { it.isDigit() }.take(8).ifBlank { null }
                         } else {
                             null
@@ -110,11 +129,11 @@ data class ConnectionConfig(
                 ParsedConnection(
                     host = host,
                     protocolMode = mode,
-                    customPort = if (port != null && port != 5000 && port != 5443) port else port,
+                    customPort = port,
                     pinFromQr = pin
                 )
             } catch (_: Exception) {
-                val clean = trimmed.removePrefix("http://").removePrefix("https://")
+                val clean = trimmed.substringAfter("://", trimmed)
                     .substringBefore("/").substringBefore("?").trim()
                 val hostPart = clean.substringBefore(":").trim()
                 val portPart = clean.substringAfter(":", "").toIntOrNull()
@@ -140,14 +159,10 @@ data class SavedPcProfile(
     val useHttps: Boolean = true,
     val customPort: Int? = null,
     val rememberedPin: String? = null,
+    val isTrustedDevice: Boolean = false,
+    val deviceToken: String? = null,
     val lastConnectedAt: Long = 0L
 ) {
-    fun toConnectionConfig(): ConnectionConfig = ConnectionConfig(
-        host = host,
-        useHttps = useHttps,
-        customPort = customPort
-    )
-
     val subtitle: String
         get() {
             val proto = if (useHttps) "HTTPS" else "HTTP"
@@ -163,9 +178,6 @@ data class DiscoveredPc(
     val latencyMs: Long,
     val label: String = "Windrigo PC"
 ) {
-    val preferredUseHttps: Boolean
-        get() = httpsAvailable
-
     val transportLabel: String
         get() = when {
             httpsAvailable && httpAvailable -> "HTTPS :5443 & HTTP :5000"
@@ -173,6 +185,27 @@ data class DiscoveredPc(
             else -> "HTTP :5000"
         }
 }
+
+data class UdpSessionParams(
+    val port: Int,
+    val sessionId: Int,
+    val keyHex: String
+)
+
+data class LoginResult(
+    val ok: Boolean,
+    val pendingApproval: Boolean = false,
+    val requestId: String? = null,
+    val denied: Boolean = false,
+    val revoked: Boolean = false,
+    val lockedOut: Boolean = false,
+    val retryAfterSec: Int = 0,
+    val token: String? = null,
+    val deviceToken: String? = null,
+    val udpParams: UdpSessionParams? = null,
+    val resolvedConfig: ConnectionConfig? = null,
+    val error: String? = null
+)
 
 data class PcNotification(
     val id: String,
@@ -197,13 +230,6 @@ data class SyncState(
     val plugged: Boolean = false,
     val call: CallInfo = CallInfo(),
     val notifications: List<PcNotification> = emptyList()
-)
-
-data class LoginResult(
-    val ok: Boolean,
-    val token: String? = null,
-    val resolvedConfig: ConnectionConfig? = null,
-    val error: String? = null
 )
 
 data class PowerResult(
@@ -236,3 +262,62 @@ data class CallControlResult(
     val message: String = "",
     val call: CallInfo? = null
 )
+
+// --- Local Wi-Fi File Transfer & Directory Browsing Models ---
+
+enum class PcEntryType {
+    STANDARD_FOLDER,
+    DRIVE,
+    FOLDER,
+    FILE
+}
+
+data class PcFileEntry(
+    val name: String,
+    val path: String = "",
+    val entryType: PcEntryType = PcEntryType.FILE,
+    val sizeBytes: Long = 0L,
+    val freeBytes: Long = 0L,
+    val modifiedEpochSec: Long = 0L,
+    val extension: String = ""
+) {
+    val isDirectory: Boolean
+        get() = entryType != PcEntryType.FILE
+}
+
+data class PcDirectoryListing(
+    val path: String,
+    val parentPath: String?,
+    val label: String,
+    val entries: List<PcFileEntry>
+)
+
+enum class TransferDirection {
+    PHONE_TO_PC,
+    PC_TO_PHONE
+}
+
+enum class TransferStatus {
+    IN_PROGRESS,
+    COMPLETED,
+    FAILED,
+    CANCELLED
+}
+
+data class FileTransferItem(
+    val id: String,
+    val fileName: String,
+    val direction: TransferDirection,
+    val bytesTransferred: Long = 0L,
+    val totalBytes: Long = 0L,
+    val speedBytesPerSec: Long = 0L,
+    val status: TransferStatus = TransferStatus.IN_PROGRESS,
+    val message: String = ""
+) {
+    val progress: Float
+        get() = if (totalBytes > 0L) {
+            (bytesTransferred.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+        } else {
+            if (status == TransferStatus.COMPLETED) 1f else 0f
+        }
+}

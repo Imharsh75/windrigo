@@ -13,6 +13,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
@@ -23,6 +24,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +32,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.QrScannerOverlay
@@ -80,8 +85,37 @@ private fun WindrigoAppRoot(
     viewModel: WindrigoViewModel
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var activeVoiceTarget by remember { mutableStateOf(VoiceTarget.NONE) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.onAppLifecycleChanged(foreground = true)
+                Lifecycle.Event.ON_STOP -> viewModel.onAppLifecycleChanged(foreground = false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.uploadPickedUris(uris)
+        }
+    }
+
+    val mediaPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.uploadPickedUris(uris)
+        }
+    }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -190,7 +224,8 @@ private fun WindrigoAppRoot(
                     onProtocolModeChange = viewModel::onProtocolModeChange,
                     onRememberPinChange = viewModel::onRememberPinChange,
                     onAutoReconnectChange = viewModel::onAutoReconnectChange,
-                    onUnlockClick = { viewModel.unlockRemote() }
+                    onUnlockClick = { viewModel.unlockRemote() },
+                    onCancelApproval = viewModel::cancelPendingApproval
                 )
             } else {
                 RemoteHomeScreen(
@@ -198,7 +233,7 @@ private fun WindrigoAppRoot(
                     onSelectTab = viewModel::selectTab,
                     onToggleScreen = viewModel::toggleScreenView,
                     onSetFullscreenScreen = viewModel::setFullscreenScreen,
-                    onLockClick = viewModel::lockRemote,
+                    onLockClick = { viewModel.lockRemote(manualLock = true) },
                     onDismissToastToAlerts = viewModel::dismissToastAndOpenAlerts,
                     onMove = viewModel::sendMoveDelta,
                     onScroll = viewModel::sendScrollDelta,
@@ -231,7 +266,23 @@ private fun WindrigoAppRoot(
                     onClearClipboard = viewModel::clearClipboard,
                     onRequestPowerAction = viewModel::requestPowerAction,
                     onConfirmPowerAction = viewModel::confirmPendingPowerAction,
-                    onDismissPowerConfirmation = viewModel::dismissPowerConfirmation
+                    onDismissPowerConfirmation = viewModel::dismissPowerConfirmation,
+                    onPickFilesClick = {
+                        documentPickerLauncher.launch(arrayOf("*/*"))
+                    },
+                    onPickMediaClick = {
+                        mediaPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
+                    },
+                    onFileSearchQueryChange = viewModel::onFileSearchQueryChange,
+                    onRefreshPcFiles = viewModel::refreshPcFiles,
+                    onOpenPcDirectory = viewModel::openPcDirectory,
+                    onNavigateUpPcDirectory = viewModel::navigateUpPcDirectory,
+                    onNavigateToPcRoots = viewModel::navigateToPcRoots,
+                    onDownloadPcFile = viewModel::downloadPcFile,
+                    onCancelTransfer = viewModel::cancelTransfer,
+                    onClearFinishedTransfers = viewModel::clearFinishedTransfers
                 )
             }
         }
