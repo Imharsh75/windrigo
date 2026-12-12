@@ -143,22 +143,6 @@
     <string name="cd_folder_home">Back to This PC</string>
 
     <!-- Files Tab -->
-    <string name="files_send_subtitle">Direct local Wi-Fi transfer â€¢ Saves into your currently open PC folder</string>
-    <string name="files_btn_pick_docs">Send Any File</string>
-    <string name="files_btn_pick_media">Photos &amp; Videos</string>
-    <string name="files_transfers_title">Active &amp; Recent Transfers</string>
-    <string name="files_clear_done">Clear Done</string>
-    <string name="files_pc_downloads_title">PC Files &amp; Drives</string>
-    <string name="files_home_roots">This PC</string>
-    <string name="files_up_folder">Up</string>
-    <string name="files_search_hint">Filter folders &amp; files...</string>
-    <string name="files_refresh">Refresh</string>
-    <string name="files_download_btn">Save</string>
-    <string name="files_loading">Loading PC folder...</string>
-    <string name="files_empty_pc">This folder is empty. Send files from your phone or tap Refresh.</string>
-    <string name="cd_cancel_transfer">Cancel transfer</string>
-    <string name="cd_folder_up">Go up one folder</string>
-    <string name="cd_folder_home">Back to This PC</string>
 
     <!-- Trackpad & Controls -->
     <string name="trackpad_title">Binary UDP Trackpad (Tap = Click â€¢ 2-Finger = Right Click)</string>
