@@ -59,7 +59,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 data class WindrigoUiState(
     val connectionRoute: ConnectionRouteType = ConnectionRouteType.WIFI,
-    val ffmpegDownloadProgress: Float = 0f,
+    val ffmpegDownloadProgress: Int = 0,
     val ffmpegReady: Boolean = false,
     val gamepadDriverMode: String = "vigembus_x360",
     val gamepadLayout: GamepadLayout = GamepadLayout.XBOX,
