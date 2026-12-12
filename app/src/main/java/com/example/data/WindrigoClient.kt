@@ -45,6 +45,16 @@ import javax.net.ssl.X509TrustManager
  * - Local Wi-Fi File Transfer: GET /files/list, chunked POST /files/upload, chunked GET /files/download
  * - Pinned X.509 trust verification for the server's built-in HTTPS :5443 Windrigo/NexusPCRemote certificate
  */
+data class StreamStatusResult(
+    val ok: Boolean = false,
+    val status: String = "idle",
+    val port: Int = 5445,
+    val route: String = "wifi",
+    val width: Int = 1280,
+    val height: Int = 720,
+    val message: String = "",
+    val error: String = ""
+)
 class WindrigoClient {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
