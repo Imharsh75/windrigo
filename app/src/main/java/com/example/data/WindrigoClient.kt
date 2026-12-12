@@ -46,6 +46,14 @@ import javax.net.ssl.X509TrustManager
  * - Pinned X.509 trust verification for the server's built-in HTTPS :5443 Windrigo/NexusPCRemote certificate
  */
 data class StreamStatusResult(
+    val fps: Int = 0,
+    val bitrateKbps: Int = 0,
+    val encoder: String = "",
+    val captureSource: String = "",
+    val ffmpegReady: Boolean = false,
+    val downloadProgress: Int = 0,
+    val downloadedMb: Double = 0.0,
+    val totalMb: Double = 0.0,
     val ok: Boolean = false,
     val status: String = "idle",
     val port: Int = 5445,
