@@ -51,7 +51,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
-data class WindrigoUiState(
+data class WindrigoUiState(val isGamepadActive: Boolean = false, 
     val isAuthenticated: Boolean = false,
     val activePcName: String = "Windows PC",
     val activePcEndpoint: String = "",
