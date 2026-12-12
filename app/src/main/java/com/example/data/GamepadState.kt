@@ -2,10 +2,10 @@ package com.example.data
 
 data class GamepadState(
     val buttons: Int = 0,
-    val lx: Int = 0,
-    val ly: Int = 0,
-    val rx: Int = 0,
-    val ry: Int = 0,
+    val lx: Short = 0,
+    val ly: Short = 0,
+    val rx: Short = 0,
+    val ry: Short = 0,
     val l2: Int = 0,
     val r2: Int = 0
 ) {
