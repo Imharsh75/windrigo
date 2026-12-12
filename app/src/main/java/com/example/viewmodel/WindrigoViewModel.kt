@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import com.example.data.VideoScaleMode
 import com.example.data.StreamStatusResult
 import android.app.Application
 import android.content.ClipData
