@@ -1,10 +1,10 @@
-<resources>
+﻿<resources>
     <string name="app_name">Windrigo</string>
 
     <!-- Brand & Header -->
     <string name="brand_wordmark">WINDRIGO</string>
     <string name="brand_subtitle_login">ENCRYPTED WI-FI PC CONTINUITY</string>
-    <string name="brand_subtitle_udp_live">UDP LIVE • %1$dms</string>
+    <string name="brand_subtitle_udp_live">UDP LIVE â€¢ %1$dms</string>
     <string name="brand_subtitle_ws_fallback">WS FALLBACK</string>
     <string name="brand_subtitle_reconnecting">RECONNECTING...</string>
     <string name="action_show_screen">Show Screen</string>
@@ -18,9 +18,9 @@
     <string name="connect_quick_scan_wifi">Scan Wi-Fi</string>
     <string name="connect_scanning_wifi">Scanning Wi-Fi...</string>
     <string name="connect_setup_guide">Setup Guide</string>
-    <string name="connect_saved_pcs_title">TRUSTED PCS • 1-TAP CONNECT</string>
+    <string name="connect_saved_pcs_title">TRUSTED PCS â€¢ 1-TAP CONNECT</string>
     <string name="connect_nearby_pcs_title">NEARBY PCS ON WI-FI</string>
-    <string name="connect_manual_title">DIRECT CONNECT • CUSTOM KEY OR PIN</string>
+    <string name="connect_manual_title">DIRECT CONNECT â€¢ CUSTOM KEY OR PIN</string>
     <string name="connect_auth_mode_key">Custom Key</string>
     <string name="connect_auth_mode_pin">6-Digit PIN</string>
     <string name="connect_auto_reconnect">Auto-reconnect on launch</string>
@@ -34,16 +34,16 @@
     <string name="login_host_hint">192.168.1.5</string>
     <string name="login_custom_key_label">YOUR CUSTOM ACCESS KEY</string>
     <string name="login_custom_key_hint">Enter your 6+ character key</string>
-    <string name="login_custom_key_tip">Set your own reusable key once in WindrigoPC.exe (System Tray → Set / Change Custom Key) to skip QR scanning.</string>
+    <string name="login_custom_key_tip">Set your own reusable key once in WindrigoPC.exe (System Tray â†’ Set / Change Custom Key) to skip QR scanning.</string>
     <string name="cd_toggle_key_visibility">Toggle custom key visibility</string>
     <string name="login_pin_label">OPTIONAL 6-DIGIT PAIRING PIN</string>
-    <string name="login_pin_hint">••••••</string>
+    <string name="login_pin_hint">â€¢â€¢â€¢â€¢â€¢â€¢</string>
     <string name="login_protocol_auto">Auto (HTTPS)</string>
     <string name="login_protocol_http">HTTP :5000</string>
     <string name="login_protocol_https">HTTPS :5443</string>
     <string name="login_unlock_button">Unlock PC</string>
     <string name="login_locked_button">Locked (%1$ds)</string>
-    <string name="login_lockout_banner">Locked for %1$ds — wait or click \"Reset Lockout &amp; Generate New PIN\" in your PC system tray.</string>
+    <string name="login_lockout_banner">Locked for %1$ds â€” wait or click \"Reset Lockout &amp; Generate New PIN\" in your PC system tray.</string>
     <string name="login_connecting">Authenticating...</string>
     <string name="login_helper_note">Create your own Custom Access Key on your PC to connect directly without QR scanning or desktop popups. QR &amp; 6-digit PIN remain available anytime.</string>
 
@@ -55,14 +55,14 @@
 
     <!-- QR Scanner -->
     <string name="qr_title">Scan Windrigo PC QR Code</string>
-    <string name="qr_subtitle">Optional fallback: point at the QR code in WindrigoPC.exe (System Tray → Show Access Key &amp; QR Window)</string>
+    <string name="qr_subtitle">Optional fallback: point at the QR code in WindrigoPC.exe (System Tray â†’ Show Access Key &amp; QR Window)</string>
     <string name="qr_permission_needed">Camera permission is needed to scan your PC QR code.</string>
     <string name="qr_grant_permission">Allow Camera</string>
     <string name="qr_close">Close</string>
 
     <!-- Setup Guide Dialog -->
     <string name="guide_title">Connect Without QR Scanning</string>
-    <string name="guide_step_1">1. Open WindrigoPC.exe on your Windows PC and create your own reusable Custom Access Key (6+ characters) — it stays saved until you change or remove it.</string>
+    <string name="guide_step_1">1. Open WindrigoPC.exe on your Windows PC and create your own reusable Custom Access Key (6+ characters) â€” it stays saved until you change or remove it.</string>
     <string name="guide_step_2">2. On Android, tap Scan Wi-Fi, select your PC, and enter your Custom Key once to unlock immediately (no QR scan or desktop popup needed).</string>
     <string name="guide_step_3">3. After your first login, your phone is trusted automatically for 1-tap and auto-reconnect. QR code &amp; 6-digit PIN remain available as an optional fallback.</string>
     <string name="guide_got_it">Got It</string>
@@ -82,15 +82,15 @@
     <!-- Gaming Tab & Landscape Gamepad -->
     <string name="gaming_connection_wired_usb">Wired USB Mode (Ultra-Low Latency)</string>
     <string name="gaming_connection_wifi">Wi-Fi Mode</string>
-    <string name="gaming_connection_wired_sub">USB RNDIS active • Direct 60Hz binary UDP route</string>
-    <string name="gaming_connection_wifi_sub">Connected over local Wi-Fi • Plug in USB for zero-jitter gaming</string>
+    <string name="gaming_connection_wired_sub">USB RNDIS active â€¢ Direct 60Hz binary UDP route</string>
+    <string name="gaming_connection_wifi_sub">Connected over local Wi-Fi â€¢ Plug in USB for zero-jitter gaming</string>
     <string name="gaming_connect_via_usb">Connect via USB</string>
     <string name="gaming_usb_dialog_title">Enable Wired USB Mode</string>
-    <string name="gaming_usb_dialog_body">1. Connect your Android phone to your Windows PC with a USB data cable.\n2. Tap Open Tethering Settings below and turn ON \"USB tethering\".\n3. Return to Windrigo — your PC and phone will automatically switch to the ultra-low-latency Wired USB link.</string>
+    <string name="gaming_usb_dialog_body">1. Connect your Android phone to your Windows PC with a USB data cable.\n2. Tap Open Tethering Settings below and turn ON \"USB tethering\".\n3. Return to Windrigo â€” your PC and phone will automatically switch to the ultra-low-latency Wired USB link.</string>
     <string name="gaming_usb_dialog_open_settings">Open Tethering Settings</string>
     <string name="gaming_layout_title">CONTROLLER BUTTON LABELS</string>
     <string name="gaming_layout_xbox">Xbox (A B X Y)</string>
-    <string name="gaming_layout_playstation">PlayStation (✕ ○ □ △)</string>
+    <string name="gaming_layout_playstation">PlayStation (âœ• â—‹ â–¡ â–³)</string>
     <string name="gaming_mode_gamepad_title">Gamepad Mode</string>
     <string name="gaming_mode_gamepad_badge">ACTIVE NOW</string>
     <string name="gaming_mode_gamepad_desc">Full-screen landscape multi-touch controller with floating analog sticks, pressure-sensitive L2/R2 triggers, and 12-byte binary UDP streaming.</string>
@@ -100,8 +100,8 @@
     <string name="gaming_mode_stream_badge">ACTIVE NOW</string>
     <string name="gaming_mode_stream_desc">Hardware-accelerated 60fps H.264 PC screen streaming layered directly behind your translucent gamepad over Wired USB (1080p) or Wi-Fi (720p).</string>
     <string name="gaming_mode_stream_launch">Launch Stream &amp; Play</string>
-    <string name="gaming_stream_profile_usb">1080p • 60fps • Wired USB (10–12 Mbps)</string>
-    <string name="gaming_stream_profile_wifi">720p • 60fps • Wi-Fi (4–6 Mbps)</string>
+    <string name="gaming_stream_profile_usb">1080p â€¢ 60fps â€¢ Wired USB (10â€“12 Mbps)</string>
+    <string name="gaming_stream_profile_wifi">720p â€¢ 60fps â€¢ Wi-Fi (4â€“6 Mbps)</string>
     <string name="gaming_driver_xbox360">PC Driver: Native Xbox 360 (ViGEmBus)</string>
     <string name="gaming_driver_ds4">PC Driver: Native DualShock 4 (ViGEmBus)</string>
     <string name="gaming_driver_fallback">PC Driver: FPS WASD + Mouse Fallback</string>
@@ -125,7 +125,7 @@
 
     <!-- Files Tab -->
     <string name="files_send_title">Send Files to PC %1$s</string>
-    <string name="files_send_subtitle">Direct local Wi-Fi transfer • Saves into your currently open PC folder</string>
+    <string name="files_send_subtitle">Direct local Wi-Fi transfer â€¢ Saves into your currently open PC folder</string>
     <string name="files_btn_pick_docs">Send Any File</string>
     <string name="files_btn_pick_media">Photos &amp; Videos</string>
     <string name="files_transfers_title">Active &amp; Recent Transfers</string>
@@ -143,8 +143,7 @@
     <string name="cd_folder_home">Back to This PC</string>
 
     <!-- Files Tab -->
-    <string name="files_send_title">Send Files to PC %1$s</string>
-    <string name="files_send_subtitle">Direct local Wi-Fi transfer • Saves into your currently open PC folder</string>
+    <string name="files_send_subtitle">Direct local Wi-Fi transfer â€¢ Saves into your currently open PC folder</string>
     <string name="files_btn_pick_docs">Send Any File</string>
     <string name="files_btn_pick_media">Photos &amp; Videos</string>
     <string name="files_transfers_title">Active &amp; Recent Transfers</string>
@@ -162,7 +161,7 @@
     <string name="cd_folder_home">Back to This PC</string>
 
     <!-- Trackpad & Controls -->
-    <string name="trackpad_title">Binary UDP Trackpad (Tap = Click • 2-Finger = Right Click)</string>
+    <string name="trackpad_title">Binary UDP Trackpad (Tap = Click â€¢ 2-Finger = Right Click)</string>
     <string name="trackpad_title_live">Live Screen + Binary UDP Trackpad</string>
     <string name="trackpad_sensitivity">Sensitivity</string>
     <string name="trackpad_auto_type">Auto-Type</string>
@@ -181,8 +180,8 @@
     <string name="btn_mute">Mute</string>
     <string name="btn_fullscr">Fullscr</string>
     <string name="btn_esc">Esc</string>
-    <string name="btn_prev">← Prev</string>
-    <string name="btn_next">Next →</string>
+    <string name="btn_prev">â† Prev</string>
+    <string name="btn_next">Next â†’</string>
     <string name="btn_slide_f5">Slide F5</string>
     <string name="btn_alt_tab">Alt+Tab</string>
     <string name="btn_desktop">Desktop</string>
@@ -201,7 +200,7 @@
     <string name="btn_speaker">Speaker</string>
     <string name="btn_talk_phone_mic">Talk via Phone Mic</string>
     <string name="btn_stop_mic">Stop Mic (Live)</string>
-    <string name="btn_audio_to_phone">Audio → Phone</string>
+    <string name="btn_audio_to_phone">Audio â†’ Phone</string>
     <string name="dial_placeholder">Dial number (+91...)...</string>
     <string name="btn_dial">Dial</string>
     <string name="notifications_card_title">Laptop Notifications</string>
@@ -223,7 +222,7 @@
 
     <string name="clipboard_card_title">Live Clipboard Sync</string>
     <string name="clipboard_placeholder">Synced live with Windows clipboard...</string>
-    <string name="btn_paste_sync">Phone → PC</string>
+    <string name="btn_paste_sync">Phone â†’ PC</string>
     <string name="btn_sync_pc">Sync to PC</string>
     <string name="btn_copy_phone">Copy Phone</string>
     <string name="btn_clear">Clear</string>
@@ -241,7 +240,7 @@
     <string name="action_confirm">Confirm</string>
     <string name="action_cancel">Cancel</string>
 
-    <string name="footer_default">WINDRIGO • AUTHENTICATED BINARY UDP TRACKPAD</string>
+    <string name="footer_default">WINDRIGO â€¢ AUTHENTICATED BINARY UDP TRACKPAD</string>
     <string name="cd_windrigo_logo">Windrigo Logo</string>
     <string name="cd_live_screen">Live PC screen feed</string>
     <string name="cd_ai_voice">Voice command</string>
