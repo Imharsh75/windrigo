@@ -1,5 +1,8 @@
 package com.example.viewmodel
 
+import com.example.data.StreamPhase
+import com.example.data.GamepadLayout
+import com.example.data.ConnectionRouteType
 import com.example.data.VideoScaleMode
 import com.example.data.StreamStatusResult
 import android.app.Application
