@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import com.example.data.GamepadOverlayOpacity
 import com.example.data.StreamPhase
 import com.example.data.GamepadLayout
 import com.example.data.ConnectionRouteType
@@ -56,7 +57,28 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
-data class WindrigoUiState(val isGamepadActive: Boolean = false, 
+data class WindrigoUiState(
+    val connectionRoute: ConnectionRouteType = ConnectionRouteType.WIFI,
+    val ffmpegDownloadProgress: Float = 0f,
+    val ffmpegReady: Boolean = false,
+    val gamepadDriverMode: String = "vigembus_x360",
+    val gamepadLayout: GamepadLayout = GamepadLayout.XBOX,
+    val gamepadOverlayOpacity: GamepadOverlayOpacity = GamepadOverlayOpacity.MEDIUM,
+    val isStartingGamepad: Boolean = false,
+    val isVideoStreamActive: Boolean = false,
+    val pcUsbIp: String? = null,
+    val streamAuthToken: String = "",
+    val streamEncoderLabel: String = "",
+    val streamError: String? = null,
+    val streamHeight: Int = 720,
+    val streamHost: String = "",
+    val streamPhase: StreamPhase = StreamPhase.IDLE,
+    val streamPort: Int = 5445,
+    val streamStatusMessage: String = "",
+    val streamWidth: Int = 1280,
+    val usbInterfaceIp: String = "",
+    val videoScaleMode: VideoScaleMode = VideoScaleMode.FIT,
+val isGamepadActive: Boolean = false, 
     val isAuthenticated: Boolean = false,
     val activePcName: String = "Windows PC",
     val activePcEndpoint: String = "",
