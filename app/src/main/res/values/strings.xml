@@ -77,6 +77,70 @@
     <string name="tab_files">Files</string>
     <string name="tab_calls_alerts">Calls</string>
     <string name="tab_ai_apps">AI &amp; Apps</string>
+    <string name="tab_gaming">Gaming</string>
+
+    <!-- Gaming Tab & Landscape Gamepad -->
+    <string name="gaming_connection_wired_usb">Wired USB Mode (Ultra-Low Latency)</string>
+    <string name="gaming_connection_wifi">Wi-Fi Mode</string>
+    <string name="gaming_connection_wired_sub">USB RNDIS active • Direct 60Hz binary UDP route</string>
+    <string name="gaming_connection_wifi_sub">Connected over local Wi-Fi • Plug in USB for zero-jitter gaming</string>
+    <string name="gaming_connect_via_usb">Connect via USB</string>
+    <string name="gaming_usb_dialog_title">Enable Wired USB Mode</string>
+    <string name="gaming_usb_dialog_body">1. Connect your Android phone to your Windows PC with a USB data cable.\n2. Tap Open Tethering Settings below and turn ON \"USB tethering\".\n3. Return to Windrigo — your PC and phone will automatically switch to the ultra-low-latency Wired USB link.</string>
+    <string name="gaming_usb_dialog_open_settings">Open Tethering Settings</string>
+    <string name="gaming_layout_title">CONTROLLER BUTTON LABELS</string>
+    <string name="gaming_layout_xbox">Xbox (A B X Y)</string>
+    <string name="gaming_layout_playstation">PlayStation (✕ ○ □ △)</string>
+    <string name="gaming_mode_gamepad_title">Gamepad Mode</string>
+    <string name="gaming_mode_gamepad_badge">ACTIVE NOW</string>
+    <string name="gaming_mode_gamepad_desc">Full-screen landscape multi-touch controller with floating analog sticks, pressure-sensitive L2/R2 triggers, and 12-byte binary UDP streaming.</string>
+    <string name="gaming_mode_gamepad_launch">Launch Gamepad Mode</string>
+    <string name="gaming_mode_gamepad_launching">Starting Virtual Controller...</string>
+    <string name="gaming_mode_stream_title">Stream &amp; Play</string>
+    <string name="gaming_mode_stream_badge">ACTIVE NOW</string>
+    <string name="gaming_mode_stream_desc">Hardware-accelerated 60fps H.264 PC screen streaming layered directly behind your translucent gamepad over Wired USB (1080p) or Wi-Fi (720p).</string>
+    <string name="gaming_mode_stream_launch">Launch Stream &amp; Play</string>
+    <string name="gaming_stream_profile_usb">1080p • 60fps • Wired USB (10–12 Mbps)</string>
+    <string name="gaming_stream_profile_wifi">720p • 60fps • Wi-Fi (4–6 Mbps)</string>
+    <string name="gaming_driver_xbox360">PC Driver: Native Xbox 360 (ViGEmBus)</string>
+    <string name="gaming_driver_ds4">PC Driver: Native DualShock 4 (ViGEmBus)</string>
+    <string name="gaming_driver_fallback">PC Driver: FPS WASD + Mouse Fallback</string>
+    <string name="gaming_driver_idle">PC Driver: Auto-detects ViGEmBus on Launch</string>
+    <string name="gamepad_exit">Exit</string>
+    <string name="gamepad_hud_wired">WIRED USB</string>
+    <string name="gamepad_hud_wifi">WI-FI</string>
+    <string name="gamepad_hud_stream_on">Stream ON</string>
+    <string name="gamepad_hud_gamepad_only">Gamepad</string>
+    <string name="gamepad_hud_fit">Fit</string>
+    <string name="gamepad_hud_fill">Fill</string>
+    <string name="gamepad_stream_downloading_title">Setting Up PC Video Engine</string>
+    <string name="gamepad_stream_starting_title">Starting Hardware H.264 Stream...</string>
+    <string name="gamepad_stream_retry">Retry Stream</string>
+    <string name="cd_gaming_tab">Gaming</string>
+    <string name="cd_gamepad_exit">Exit Gamepad Mode</string>
+    <string name="cd_gamepad_layout_switch">Switch Xbox or PlayStation button labels</string>
+    <string name="cd_gamepad_stream_toggle">Toggle live PC video streaming on or off</string>
+    <string name="cd_gamepad_scale_toggle">Switch video scaling between Fit and Fill</string>
+    <string name="cd_gamepad_opacity_toggle">Cycle translucent gamepad overlay opacity</string>
+
+    <!-- Files Tab -->
+    <string name="files_send_title">Send Files to PC %1$s</string>
+    <string name="files_send_subtitle">Direct local Wi-Fi transfer • Saves into your currently open PC folder</string>
+    <string name="files_btn_pick_docs">Send Any File</string>
+    <string name="files_btn_pick_media">Photos &amp; Videos</string>
+    <string name="files_transfers_title">Active &amp; Recent Transfers</string>
+    <string name="files_clear_done">Clear Done</string>
+    <string name="files_pc_downloads_title">PC Files &amp; Drives</string>
+    <string name="files_home_roots">This PC</string>
+    <string name="files_up_folder">Up</string>
+    <string name="files_search_hint">Filter folders &amp; files...</string>
+    <string name="files_refresh">Refresh</string>
+    <string name="files_download_btn">Save</string>
+    <string name="files_loading">Loading PC folder...</string>
+    <string name="files_empty_pc">This folder is empty. Send files from your phone or tap Refresh.</string>
+    <string name="cd_cancel_transfer">Cancel transfer</string>
+    <string name="cd_folder_up">Go up one folder</string>
+    <string name="cd_folder_home">Back to This PC</string>
 
     <!-- Files Tab -->
     <string name="files_send_title">Send Files to PC %1$s</string>

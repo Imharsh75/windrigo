@@ -36,6 +36,40 @@ class LanDiscoveryEngine {
         readTimeoutMs = 650L
     )
 
+    fun detectUsbTetheringIpv4(): String? {
+        return try {
+            val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            for (ni in interfaces) {
+                if (!ni.isUp || ni.isLoopback || ni.isVirtual) continue
+                val name = ni.name.orEmpty().lowercase()
+                val isUsbIface = name.startsWith("rndis") ||
+                    name.startsWith("usb") ||
+                    name.startsWith("ncm")
+                if (!isUsbIface) continue
+                for (addr in ni.inetAddresses.toList()) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        val ip = addr.hostAddress ?: continue
+                        if (WindrigoClient.isPrivateLanHost(ip)) {
+                            return ip
+                        }
+                    }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun isHostOnUsbSubnet(host: String): Boolean {
+        val cleanHost = host.trim()
+        if (!WindrigoClient.isPrivateLanHost(cleanHost)) return false
+        val usbIp = detectUsbTetheringIpv4() ?: return false
+        val usbPrefix = usbIp.substringBeforeLast(".")
+        val hostPrefix = cleanHost.substringBeforeLast(".")
+        return usbPrefix.isNotBlank() && usbPrefix == hostPrefix
+    }
+
     fun detectLocalWifiIpv4(): String? {
         return try {
             val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
@@ -43,6 +77,9 @@ class LanDiscoveryEngine {
             for (ni in interfaces) {
                 if (!ni.isUp || ni.isLoopback || ni.isVirtual) continue
                 val name = ni.name.orEmpty().lowercase()
+                if (name.startsWith("rndis") || name.startsWith("usb") || name.startsWith("ncm")) {
+                    continue
+                }
                 val priority = when {
                     name.startsWith("wlan") || name.startsWith("wifi") -> 0
                     name.startsWith("eth") || name.startsWith("en") -> 1
@@ -65,33 +102,56 @@ class LanDiscoveryEngine {
     }
 
     fun scanSubnet(priorityHosts: List<String> = emptyList()): Flow<DiscoverySnapshot> = channelFlow {
-        val localIp = detectLocalWifiIpv4()
-        if (localIp == null) {
+        val usbIp = detectUsbTetheringIpv4()
+        val wifiIp = detectLocalWifiIpv4()
+        val primaryLocalIp = usbIp ?: wifiIp
+        if (primaryLocalIp == null) {
             send(
                 DiscoverySnapshot(
                     localIp = null,
                     isScanning = false,
                     progress = 1f,
                     discovered = emptyList(),
-                    statusMessage = "Connect to Wi-Fi to auto-discover your PC."
+                    statusMessage = "Connect to Wi-Fi or USB Tethering to auto-discover your PC."
                 )
             )
             return@channelFlow
         }
 
-        val prefix = localIp.substringBeforeLast(".")
-        val selfOctet = localIp.substringAfterLast(".").toIntOrNull() ?: -1
+        val usbPrefix = usbIp?.substringBeforeLast(".")
+        val usbSelfOctet = usbIp?.substringAfterLast(".")?.toIntOrNull() ?: -1
+        val wifiPrefix = wifiIp?.substringBeforeLast(".")
+        val wifiSelfOctet = wifiIp?.substringAfterLast(".")?.toIntOrNull() ?: -1
 
         val orderedIps = LinkedHashSet<String>()
         // 1. Check saved/priority hosts first for near-instant detection
-        priorityHosts.map { it.trim() }.filter { it.isNotBlank() && it != localIp }.forEach {
-            orderedIps.add(it)
-        }
-        // 2. Check full /24 subnet (skipping phone's own IP)
-        for (octet in 1..254) {
-            if (octet != selfOctet) {
-                orderedIps.add("$prefix.$octet")
+        priorityHosts.map { it.trim() }
+            .filter { it.isNotBlank() && it != usbIp && it != wifiIp }
+            .forEach { orderedIps.add(it) }
+
+        // 2. Prioritize USB Tethering /24 subnet first when active
+        if (usbPrefix != null) {
+            for (octet in 1..254) {
+                if (octet != usbSelfOctet) {
+                    orderedIps.add("$usbPrefix.$octet")
+                }
             }
+        }
+
+        // 3. Scan Wi-Fi /24 subnet (skipping duplicate prefix if identical)
+        if (wifiPrefix != null && wifiPrefix != usbPrefix) {
+            for (octet in 1..254) {
+                if (octet != wifiSelfOctet) {
+                    orderedIps.add("$wifiPrefix.$octet")
+                }
+            }
+        }
+
+        val scanLabel = when {
+            usbPrefix != null && wifiPrefix != null && usbPrefix != wifiPrefix ->
+                "USB ($usbPrefix.*) & Wi-Fi ($wifiPrefix.*)"
+            usbPrefix != null -> "USB ($usbPrefix.*)"
+            else -> "$wifiPrefix.*"
         }
 
         val targets = orderedIps.toList()
@@ -102,11 +162,11 @@ class LanDiscoveryEngine {
 
         send(
             DiscoverySnapshot(
-                localIp = localIp,
+                localIp = primaryLocalIp,
                 isScanning = true,
                 progress = 0.02f,
                 discovered = emptyList(),
-                statusMessage = "Scanning $prefix.* for Windrigo PCs..."
+                statusMessage = "Scanning $scanLabel for Windrigo PCs..."
             )
         )
 
@@ -115,13 +175,16 @@ class LanDiscoveryEngine {
             targets.map { ip ->
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
-                        val discoveredPc = probeWindrigoHost(ip)
+                        val isUsbTarget = usbPrefix != null && ip.substringBeforeLast(".") == usbPrefix
+                        val discoveredPc = probeWindrigoHost(ip, isUsbTarget)
                         val done = completed.incrementAndGet()
                         val shouldEmit = if (discoveredPc != null) {
                             synchronized(foundLock) {
                                 foundList.removeAll { it.host == discoveredPc.host }
                                 foundList.add(discoveredPc)
-                                foundList.sortBy { it.latencyMs }
+                                foundList.sortWith(
+                                    compareBy<DiscoveredPc>({ !it.isUsbTethering }, { it.latencyMs })
+                                )
                             }
                             true
                         } else {
@@ -131,12 +194,12 @@ class LanDiscoveryEngine {
                             val snapshotList = synchronized(foundLock) { foundList.toList() }
                             send(
                                 DiscoverySnapshot(
-                                    localIp = localIp,
+                                    localIp = primaryLocalIp,
                                     isScanning = done < total,
                                     progress = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f),
                                     discovered = snapshotList,
                                     statusMessage = if (snapshotList.isEmpty()) {
-                                        "Scanning $prefix.* (${(done * 100) / total}%)..."
+                                        "Scanning $scanLabel (${(done * 100) / total}%)..."
                                     } else {
                                         "Found ${snapshotList.size} Windrigo PC${if (snapshotList.size > 1) "s" else ""}"
                                     }
@@ -151,20 +214,25 @@ class LanDiscoveryEngine {
         val finalList = synchronized(foundLock) { foundList.toList() }
         send(
             DiscoverySnapshot(
-                localIp = localIp,
+                localIp = primaryLocalIp,
                 isScanning = false,
                 progress = 1f,
                 discovered = finalList,
                 statusMessage = if (finalList.isEmpty()) {
-                    "No Windrigo PC found on $prefix.*. Tap Scan Wi-Fi or Scan QR."
+                    "No Windrigo PC found on $scanLabel. Tap Scan or Scan QR."
                 } else {
-                    "Found ${finalList.size} Windrigo PC${if (finalList.size > 1) "s" else ""} on Wi-Fi"
+                    val hasUsb = finalList.any { it.isUsbTethering }
+                    if (hasUsb) {
+                        "Found ${finalList.size} Windrigo PC${if (finalList.size > 1) "s" else ""} (Wired USB Ready)"
+                    } else {
+                        "Found ${finalList.size} Windrigo PC${if (finalList.size > 1) "s" else ""} on Wi-Fi"
+                    }
                 }
             )
         )
     }.flowOn(Dispatchers.IO)
 
-    private fun probeWindrigoHost(ip: String): DiscoveredPc? {
+    private fun probeWindrigoHost(ip: String, isUsbTethering: Boolean): DiscoveredPc? {
         val startMs = System.currentTimeMillis()
         val httpsOpen = isTcpPortOpen(ip, 5443, timeoutMs = 240)
         val httpOpen = isTcpPortOpen(ip, 5000, timeoutMs = 240)
@@ -180,7 +248,8 @@ class LanDiscoveryEngine {
             httpsAvailable = verifiedHttps,
             httpAvailable = verifiedHttp,
             latencyMs = latency,
-            label = "Windrigo PC ($ip)"
+            label = if (isUsbTethering) "Windrigo PC • USB ($ip)" else "Windrigo PC ($ip)",
+            isUsbTethering = isUsbTethering
         )
     }
 

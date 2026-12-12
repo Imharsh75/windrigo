@@ -168,6 +168,7 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
     private var syncJob: Job? = null
     private var wsReconnectJob: Job? = null
     private var videoStreamJob: Job? = null
+    private var gameStreamPollJob: Job? = null
     private var toastDismissJob: Job? = null
     private var ringJob: Job? = null
     private var volumeSliderJob: Job? = null
@@ -185,6 +186,7 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
 
             val saved = prefs.settingsFlow.first()
             val topProfile = saved.savedProfiles.firstOrNull()
+            val usbLocal = discoveryEngine.detectUsbTetheringIpv4()
             _uiState.update {
                 it.copy(
                     deviceDisplayName = identity.deviceName,
@@ -198,7 +200,9 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
                     autoType = saved.autoType,
                     autoReconnect = saved.autoReconnect,
                     rememberPin = saved.rememberPinDefault,
-                    savedProfiles = saved.savedProfiles
+                    savedProfiles = saved.savedProfiles,
+                    gamepadLayout = saved.gamepadLayout,
+                    usbInterfaceIp = usbLocal
                 )
             }
 
@@ -813,6 +817,12 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
         stopAuthenticatedLoops()
         directoryCache.clear()
         viewModelScope.launch {
+            if (wasStreamActive) {
+                client.stopVideoStream()
+            }
+            if (wasGamepadActive) {
+                client.stopGamingMode()
+            }
             if (_uiState.value.showScreen) {
                 client.toggleScreen(false)
             }
@@ -820,6 +830,7 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
         }
         activeConfig = null
         activeToken = null
+        lastWifiHost = null
         lastNotificationId = ""
         lastClipboardFromServer = ""
         _uiState.update {
@@ -832,6 +843,19 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
                 screenFrame = null,
                 isDragging = false,
                 isPhoneMicLive = false,
+                isGamepadActive = false,
+                isStartingGamepad = false,
+                connectionRoute = ConnectionRouteType.WIFI,
+                pcUsbIp = null,
+                gamepadDriverMode = "idle",
+                gamepadStatusMessage = null,
+                isVideoStreamActive = false,
+                streamPhase = StreamPhase.IDLE,
+                streamHost = "",
+                streamAuthToken = "",
+                streamError = null,
+                ffmpegDownloadProgress = 0,
+                streamStatusMessage = "",
                 activeToast = null,
                 hasUnreadAlerts = false,
                 currentPcPath = "",
@@ -939,6 +963,60 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
                         _uiState.value.clipboardText
                     }
 
+                    // Auto-detect & hot-swap to Wired USB Tethering route when both PC & phone are on USB RNDIS
+                    val usbLocal = discoveryEngine.detectUsbTetheringIpv4()
+                    val advertisedUsb = sync.usbIp.trim()
+                        .takeIf { it.isNotBlank() && WindrigoClient.isPrivateLanHost(it) }
+                    val advertisedWifi = sync.wifiIp.trim()
+                        .takeIf { it.isNotBlank() && WindrigoClient.isPrivateLanHost(it) }
+                    if (advertisedWifi != null) {
+                        lastWifiHost = advertisedWifi
+                    }
+
+                    var nextRoute = _uiState.value.connectionRoute
+                    var routeFooter: String? = null
+                    val currentHost = activeConfig?.cleanHost
+
+                    if (usbLocal != null && advertisedUsb != null && discoveryEngine.isHostOnUsbSubnet(advertisedUsb)) {
+                        if (currentHost != null && !currentHost.equals(advertisedUsb, ignoreCase = true)) {
+                            if (!discoveryEngine.isHostOnUsbSubnet(currentHost)) {
+                                lastWifiHost = currentHost
+                            }
+                            val swapped = client.hotSwapHost(advertisedUsb)
+                            if (swapped != null) {
+                                activeConfig = swapped
+                                udpClient.updateTargetHost(advertisedUsb)
+                                val tok = activeToken
+                                val devId = deviceIdentity?.deviceId
+                                if (tok != null && devId != null) {
+                                    connectWebSocketLoop(swapped, tok, devId)
+                                }
+                                routeFooter = "Switched to Wired USB ($advertisedUsb) • Ultra-Low Latency"
+                            }
+                        }
+                        nextRoute = ConnectionRouteType.WIRED_USB
+                    } else if (usbLocal == null && _uiState.value.connectionRoute == ConnectionRouteType.WIRED_USB) {
+                        val fallbackWifi = lastWifiHost ?: advertisedWifi
+                        if (fallbackWifi != null && currentHost != null && !currentHost.equals(fallbackWifi, ignoreCase = true)) {
+                            val swapped = client.hotSwapHost(fallbackWifi)
+                            if (swapped != null) {
+                                activeConfig = swapped
+                                udpClient.updateTargetHost(fallbackWifi)
+                                val tok = activeToken
+                                val devId = deviceIdentity?.deviceId
+                                if (tok != null && devId != null) {
+                                    connectWebSocketLoop(swapped, tok, devId)
+                                }
+                                routeFooter = "USB disconnected • Reverted to Wi-Fi ($fallbackWifi)"
+                            }
+                        }
+                        nextRoute = ConnectionRouteType.WIFI
+                    } else {
+                        val currentlyOnUsb = currentHost != null && discoveryEngine.isHostOnUsbSubnet(currentHost)
+                        nextRoute = if (currentlyOnUsb) ConnectionRouteType.WIRED_USB else ConnectionRouteType.WIFI
+                    }
+
+                    val previousRoute = _uiState.value.connectionRoute
                     _uiState.update { state ->
                         state.copy(
                             cpu = sync.cpu,
@@ -948,8 +1026,25 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
                             call = sync.call,
                             notifications = sync.notifications,
                             clipboardText = nextClipboard,
-                            hasUnreadAlerts = unreadFlag
+                            hasUnreadAlerts = unreadFlag,
+                            connectionRoute = nextRoute,
+                            usbInterfaceIp = usbLocal,
+                            pcUsbIp = advertisedUsb,
+                            gamepadDriverMode = sync.gamepadDriver,
+                            ffmpegReady = sync.ffmpegReady,
+                            streamEncoderLabel = if (sync.streamEncoder.isNotBlank() && sync.streamEncoder != "auto") {
+                                sync.streamEncoder
+                            } else {
+                                state.streamEncoderLabel
+                            },
+                            activePcEndpoint = activeConfig?.baseUrl ?: state.activePcEndpoint,
+                            footerStatus = routeFooter ?: state.footerStatus
                         )
+                    }
+
+                    // If USB <-> Wi-Fi route switched during an active Stream & Play session, adapt quality & host cleanly
+                    if (previousRoute != nextRoute && _uiState.value.isGamepadActive && _uiState.value.isVideoStreamActive) {
+                        startHardwareVideoStream()
                     }
 
                     if (triggeredToast != null) {
@@ -1764,6 +1859,255 @@ class WindrigoViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val res = client.sendPowerAction(action)
             _uiState.update { it.copy(footerStatus = res.message) }
+        }
+    }
+
+    // --- Gaming Mode (Landscape Multi-Touch Gamepad + Wired USB Route) ---
+
+    fun setGamepadLayout(layout: GamepadLayout) {
+        vibrateClick(20L)
+        _uiState.update { it.copy(gamepadLayout = layout) }
+        viewModelScope.launch {
+            prefs.saveGamepadLayout(layout)
+            if (_uiState.value.isGamepadActive) {
+                udpClient.startGamepadHeartbeat(layout)
+                val res = client.startGamingMode(layout)
+                if (res.ok) {
+                    _uiState.update {
+                        it.copy(
+                            gamepadDriverMode = res.driverMode,
+                            gamepadStatusMessage = res.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun enterGamepadMode(startStream: Boolean = false) {
+        if (_uiState.value.isGamepadActive || _uiState.value.isStartingGamepad) return
+        val layout = _uiState.value.gamepadLayout
+        vibrateClick(30L)
+        _uiState.update {
+            it.copy(
+                isStartingGamepad = true,
+                gamepadStatusMessage = null,
+                isVideoStreamActive = startStream,
+                streamPhase = if (startStream) StreamPhase.STARTING else StreamPhase.IDLE,
+                streamError = null
+            )
+        }
+
+        viewModelScope.launch {
+            val res = client.startGamingMode(layout)
+            udpClient.startGamepadHeartbeat(layout)
+            _uiState.update {
+                it.copy(
+                    isStartingGamepad = false,
+                    isGamepadActive = true,
+                    gamepadDriverMode = if (res.ok) res.driverMode else "udp_direct",
+                    gamepadStatusMessage = res.message,
+                    footerStatus = if (startStream) {
+                        "Stream & Play Active"
+                    } else if (res.ok) {
+                        "Gamepad Active (${res.driverMode})"
+                    } else {
+                        "Gamepad UDP Stream Active"
+                    }
+                )
+            }
+            if (startStream) {
+                startHardwareVideoStream()
+            }
+        }
+    }
+
+    fun enterStreamAndPlayMode() {
+        enterGamepadMode(startStream = true)
+    }
+
+    fun toggleLiveVideoStream() {
+        if (!_uiState.value.isGamepadActive) return
+        vibrateClick(20L)
+        if (_uiState.value.isVideoStreamActive) {
+            stopHardwareVideoStream()
+        } else {
+            startHardwareVideoStream()
+        }
+    }
+
+    fun retryHardwareVideoStream() {
+        if (!_uiState.value.isGamepadActive) return
+        vibrateClick(20L)
+        startHardwareVideoStream()
+    }
+
+    fun toggleVideoScaleMode() {
+        vibrateClick(15L)
+        _uiState.update { state ->
+            state.copy(
+                videoScaleMode = if (state.videoScaleMode == VideoScaleMode.FIT) {
+                    VideoScaleMode.FILL
+                } else {
+                    VideoScaleMode.FIT
+                }
+            )
+        }
+    }
+
+    fun cycleGamepadOverlayOpacity() {
+        vibrateClick(15L)
+        _uiState.update { state ->
+            state.copy(gamepadOverlayOpacity = state.gamepadOverlayOpacity.next())
+        }
+    }
+
+    fun onVideoStreamConnected(width: Int, height: Int) {
+        _uiState.update { state ->
+            if (!state.isVideoStreamActive) state
+            else state.copy(
+                streamWidth = width,
+                streamHeight = height,
+                streamPhase = StreamPhase.STREAMING,
+                streamError = null
+            )
+        }
+    }
+
+    fun onVideoStreamError(message: String) {
+        _uiState.update { state ->
+            if (!state.isVideoStreamActive) state
+            else state.copy(
+                streamPhase = StreamPhase.ERROR,
+                streamError = message
+            )
+        }
+    }
+
+    private fun startHardwareVideoStream() {
+        gameStreamPollJob?.cancel()
+        gameStreamPollJob = null
+        val route = if (_uiState.value.connectionRoute == ConnectionRouteType.WIRED_USB) "usb" else "wifi"
+        val host = client.activeStreamHost().orEmpty()
+        val token = client.activeSessionToken().orEmpty()
+
+        _uiState.update {
+            it.copy(
+                isVideoStreamActive = true,
+                streamPhase = StreamPhase.STARTING,
+                streamHost = host,
+                streamAuthToken = token,
+                streamError = null,
+                streamStatusMessage = "Starting hardware H.264 stream ($route)..."
+            )
+        }
+
+        gameStreamPollJob = viewModelScope.launch {
+            val initial = client.startVideoStream(route)
+            applyStreamStatusResult(initial)
+
+            if (initial.status == "downloading" || initial.status == "starting") {
+                while (isActive && _uiState.value.isGamepadActive && _uiState.value.isVideoStreamActive) {
+                    delay(650L)
+                    val polled = client.fetchVideoStreamStatus()
+                    applyStreamStatusResult(polled)
+                    if (polled.status == "streaming" || polled.status == "error" || polled.status == "idle") {
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyStreamStatusResult(res: StreamStatusResult) {
+        val phase = when (res.status) {
+            "downloading" -> StreamPhase.DOWNLOADING_FFMPEG
+            "starting" -> StreamPhase.STARTING
+            "streaming" -> StreamPhase.STREAMING
+            "error" -> StreamPhase.ERROR
+            else -> if (res.ok) StreamPhase.IDLE else StreamPhase.ERROR
+        }
+        _uiState.update { state ->
+            if (!state.isVideoStreamActive) state
+            else state.copy(
+                streamPhase = phase,
+                streamHost = client.activeStreamHost().orEmpty(),
+                streamPort = res.port,
+                streamAuthToken = client.activeSessionToken().orEmpty(),
+                streamWidth = res.width,
+                streamHeight = res.height,
+                streamFps = res.fps,
+                streamEncoderLabel = res.encoder,
+                ffmpegReady = res.ffmpegReady,
+                ffmpegDownloadProgress = res.downloadProgress,
+                streamStatusMessage = res.message,
+                streamError = if (phase == StreamPhase.ERROR) {
+                    res.error.ifBlank { res.message.ifBlank { "Unable to start PC video stream." } }
+                } else {
+                    null
+                }
+            )
+        }
+    }
+
+    private fun stopHardwareVideoStream() {
+        gameStreamPollJob?.cancel()
+        gameStreamPollJob = null
+        _uiState.update {
+            it.copy(
+                isVideoStreamActive = false,
+                streamPhase = StreamPhase.IDLE,
+                streamError = null,
+                streamStatusMessage = ""
+            )
+        }
+        viewModelScope.launch {
+            client.stopVideoStream()
+        }
+    }
+
+    fun exitGamepadMode() {
+        if (!_uiState.value.isGamepadActive) return
+        vibrateClick(20L)
+        val wasStreaming = _uiState.value.isVideoStreamActive
+        gameStreamPollJob?.cancel()
+        gameStreamPollJob = null
+        udpClient.stopGamepadHeartbeat()
+        _uiState.update {
+            it.copy(
+                isGamepadActive = false,
+                isStartingGamepad = false,
+                isVideoStreamActive = false,
+                streamPhase = StreamPhase.IDLE,
+                streamError = null,
+                streamStatusMessage = "",
+                footerStatus = "Gamepad session closed"
+            )
+        }
+        viewModelScope.launch {
+            if (wasStreaming) {
+                client.stopVideoStream()
+            }
+            client.stopGamingMode()
+        }
+    }
+
+    fun onGamepadStateChanged(state: GamepadState) {
+        if (!_uiState.value.isGamepadActive) return
+        udpClient.sendGamepadState(_uiState.value.gamepadLayout, state)
+    }
+
+    fun refreshUsbRouteStatus() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val usbLocal = discoveryEngine.detectUsbTetheringIpv4()
+            val currentHost = activeConfig?.cleanHost
+            val onUsb = currentHost != null && discoveryEngine.isHostOnUsbSubnet(currentHost)
+            _uiState.update { state ->
+                state.copy(
+                    usbInterfaceIp = usbLocal,
+                    connectionRoute = if (onUsb) ConnectionRouteType.WIRED_USB else state.connectionRoute
+                )
+            }
         }
     }
 

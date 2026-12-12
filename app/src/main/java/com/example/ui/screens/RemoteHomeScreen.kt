@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Monitor
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -275,6 +276,14 @@ fun RemoteHomeScreen(
                                     onRequestPowerAction = onRequestPowerAction,
                                     onConfirmPowerAction = onConfirmPowerAction,
                                     onDismissPowerConfirmation = onDismissPowerConfirmation
+                                )
+
+                                RemoteTab.GAMING -> GamingTab(
+                                    state = state,
+                                    onSelectGamepadLayout = onSelectGamepadLayout,
+                                    onLaunchGamepad = onLaunchGamepad,
+                                    onLaunchStreamAndPlay = onLaunchStreamAndPlay,
+                                    onOpenUsbTetheringSettings = onOpenUsbTetheringSettings
                                 )
                             }
 
@@ -698,12 +707,13 @@ private fun TabSelectorBar(
             .background(Brush.verticalGradient(listOf(GunmetalTop, GunmetalBottom)))
             .border(1.dp, MetallicBorder, barShape)
             .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         TabPill(
             label = stringResource(R.string.tab_remote_hub),
             selected = selectedTab == RemoteTab.REMOTE_HUB,
             showDot = false,
+            dotColor = ChampagneGold,
             testTag = "tab_remote_hub",
             onClick = { onSelectTab(RemoteTab.REMOTE_HUB) },
             modifier = Modifier.weight(1f)
@@ -720,6 +730,7 @@ private fun TabSelectorBar(
             label = stringResource(R.string.tab_calls_alerts),
             selected = selectedTab == RemoteTab.CALLS_ALERTS,
             showDot = hasUnreadAlerts,
+            dotColor = ChampagneGold,
             testTag = "tab_calls_alerts",
             onClick = { onSelectTab(RemoteTab.CALLS_ALERTS) },
             modifier = Modifier.weight(0.85f)
@@ -728,6 +739,7 @@ private fun TabSelectorBar(
             label = stringResource(R.string.tab_ai_apps),
             selected = selectedTab == RemoteTab.AI_APPS,
             showDot = false,
+            dotColor = ChampagneGold,
             testTag = "tab_ai_apps",
             onClick = { onSelectTab(RemoteTab.AI_APPS) },
             modifier = Modifier.weight(1.1f)
@@ -740,6 +752,7 @@ private fun TabPill(
     label: String,
     selected: Boolean,
     showDot: Boolean,
+    dotColor: Color,
     testTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -750,18 +763,18 @@ private fun TabPill(
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) ObsidianDeep else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(top = 11.dp, bottom = 7.dp, start = 6.dp, end = 6.dp),
+            .padding(top = 11.dp, bottom = 7.dp, start = 4.dp, end = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = label,
                 color = if (selected) ChampagneGold else TextMuted,
                 style = MaterialTheme.typography.labelLarge,
-                fontSize = 12.5.sp,
+                fontSize = 11.5.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -769,9 +782,9 @@ private fun TabPill(
             if (showDot) {
                 Box(
                     modifier = Modifier
-                        .size(7.dp)
+                        .size(6.dp)
                         .clip(CircleShape)
-                        .background(ChampagneGold)
+                        .background(dotColor)
                 )
             }
         }

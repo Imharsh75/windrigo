@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
+import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
@@ -36,6 +37,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.screens.GamepadScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.QrScannerOverlay
 import com.example.ui.screens.RemoteHomeScreen
@@ -202,6 +204,23 @@ private fun WindrigoAppRoot(
         }
     }
 
+    fun openUsbTetheringSettings() {
+        val tetherIntent = Intent("android.settings.TETHER_SETTINGS").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(tetherIntent)
+        } catch (_: Exception) {
+            try {
+                val fallback = Intent(Settings.ACTION_WIRELESS_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallback)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         Crossfade(
             targetState = state.isAuthenticated,
@@ -298,6 +317,25 @@ private fun WindrigoAppRoot(
             QrScannerOverlay(
                 onQrDetected = viewModel::onQrCodeScanned,
                 onClose = viewModel::closeQrScanner
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.isAuthenticated && state.isGamepadActive,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160))
+        ) {
+            GamepadScreen(
+                state = state,
+                onGamepadStateChanged = viewModel::onGamepadStateChanged,
+                onToggleLayout = viewModel::setGamepadLayout,
+                onToggleLiveStream = viewModel::toggleLiveVideoStream,
+                onToggleScaleMode = viewModel::toggleVideoScaleMode,
+                onCycleOverlayOpacity = viewModel::cycleGamepadOverlayOpacity,
+                onStreamConnected = viewModel::onVideoStreamConnected,
+                onStreamError = viewModel::onVideoStreamError,
+                onRetryStream = viewModel::retryHardwareVideoStream,
+                onExitGamepad = viewModel::exitGamepadMode
             )
         }
     }

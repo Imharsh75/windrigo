@@ -183,13 +183,17 @@ data class DiscoveredPc(
     val httpsAvailable: Boolean,
     val httpAvailable: Boolean,
     val latencyMs: Long,
-    val label: String = "Windrigo PC"
+    val label: String = "Windrigo PC",
+    val isUsbTethering: Boolean = false
 ) {
     val transportLabel: String
-        get() = when {
-            httpsAvailable && httpAvailable -> "HTTPS :5443 & HTTP :5000"
-            httpsAvailable -> "HTTPS :5443"
-            else -> "HTTP :5000"
+        get() {
+            val base = when {
+                httpsAvailable && httpAvailable -> "HTTPS :5443 & HTTP :5000"
+                httpsAvailable -> "HTTPS :5443"
+                else -> "HTTP :5000"
+            }
+            return if (isUsbTethering) "Wired USB • $base" else base
         }
 }
 
@@ -238,7 +242,13 @@ data class SyncState(
     val battery: Int? = null,
     val plugged: Boolean = false,
     val call: CallInfo = CallInfo(),
-    val notifications: List<PcNotification> = emptyList()
+    val notifications: List<PcNotification> = emptyList(),
+    val usbIp: String = "",
+    val wifiIp: String = "",
+    val gamepadDriver: String = "idle",
+    val streamStatus: String = "idle",
+    val streamEncoder: String = "auto",
+    val ffmpegReady: Boolean = false
 )
 
 data class PowerResult(

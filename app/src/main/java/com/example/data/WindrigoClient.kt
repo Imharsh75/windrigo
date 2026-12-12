@@ -663,6 +663,83 @@ class WindrigoClient {
         return postOk("/cmd", JSONObject().put("cmd", cmd))
     }
 
+    // --- Stream & Play Hardware H.264 Video Control ---
+
+    fun activeStreamHost(): String? = activeConfig?.cleanHost
+
+    fun activeSessionToken(): String? = activeToken
+
+    suspend fun startVideoStream(route: String): StreamStatusResult {
+        val res = postJson("/stream/start", JSONObject().put("route", route))
+            ?: return StreamStatusResult(
+                ok = false,
+                status = "error",
+                error = "Could not reach PC stream server."
+            )
+        return parseStreamStatus(res)
+    }
+
+    suspend fun fetchVideoStreamStatus(): StreamStatusResult = withContext(Dispatchers.IO) {
+        val cfg = activeConfig ?: return@withContext StreamStatusResult(
+            ok = false,
+            status = "error",
+            error = "Not connected to PC."
+        )
+        val token = activeToken ?: return@withContext StreamStatusResult(
+            ok = false,
+            status = "error",
+            error = "Missing session token."
+        )
+        try {
+            val req = buildAuthedRequest("${cfg.baseUrl}/stream/status", token).get().build()
+            okHttpClient.newCall(req).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                if (!res.isSuccessful) {
+                    return@withContext StreamStatusResult(
+                        ok = false,
+                        status = "error",
+                        error = "Stream status HTTP ${res.code}"
+                    )
+                }
+                val json = parseJsonOrNull(raw)
+                    ?: return@withContext StreamStatusResult(ok = false, status = "error", error = "Invalid stream response.")
+                parseStreamStatus(json)
+            }
+        } catch (e: Exception) {
+            StreamStatusResult(
+                ok = false,
+                status = "error",
+                error = e.message ?: "Stream status unavailable."
+            )
+        }
+    }
+
+    suspend fun stopVideoStream(): Boolean {
+        return postOk("/stream/stop", JSONObject())
+    }
+
+    private fun parseStreamStatus(json: JSONObject): StreamStatusResult {
+        val status = json.optString("status", "idle").trim().lowercase(Locale.US)
+        return StreamStatusResult(
+            ok = json.optBoolean("ok", status != "error"),
+            status = status,
+            port = json.optInt("port", 5445),
+            route = json.optString("route", "wifi"),
+            width = json.optInt("width", 1280),
+            height = json.optInt("height", 720),
+            fps = json.optInt("fps", 60),
+            bitrateKbps = json.optInt("bitrate_kbps", 5000),
+            encoder = json.optString("encoder", "auto"),
+            captureSource = json.optString("capture_source", "auto"),
+            ffmpegReady = json.optBoolean("ffmpeg_ready", false),
+            downloadProgress = json.optInt("download_progress", 0).coerceIn(0, 100),
+            downloadedMb = json.optDouble("downloaded_mb", 0.0),
+            totalMb = json.optDouble("total_mb", 0.0),
+            message = json.optString("message", ""),
+            error = json.optString("error", "")
+        )
+    }
+
     suspend fun sendPowerAction(action: String): PowerResult {
         val res = postJson("/power", JSONObject().put("action", action))
             ?: return PowerResult(ok = false, message = "Could not reach PC.")
@@ -920,7 +997,13 @@ class WindrigoClient {
             battery = batValue,
             plugged = plugged,
             call = callInfo,
-            notifications = notifications
+            notifications = notifications,
+            usbIp = json.optString("usb_ip", "").trim(),
+            wifiIp = json.optString("wifi_ip", "").trim(),
+            gamepadDriver = json.optString("gamepad_driver", "idle").trim(),
+            streamStatus = json.optString("stream_status", "idle").trim(),
+            streamEncoder = json.optString("stream_encoder", "auto").trim(),
+            ffmpegReady = json.optBoolean("ffmpeg_ready", false)
         )
     }
 
